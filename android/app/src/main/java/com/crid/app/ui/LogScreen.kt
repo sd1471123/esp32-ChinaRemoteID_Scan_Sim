@@ -80,7 +80,6 @@ import kotlin.math.ceil
 import kotlin.math.min
 
 private const val PER_PAGE = 30
-private const val MAX_PAGES = 10
 
 @Composable
 fun LogScreen(vm: AppViewModel, state: UiState) {
@@ -301,6 +300,7 @@ private fun LogDetail(vm: AppViewModel, target: LogTarget, onBack: () -> Unit) {
     var points by remember { mutableStateOf<List<LogPoint>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var pageCount by remember { mutableIntStateOf(1) }
+    var loadedCount by remember { mutableIntStateOf(0) }
     var idx by remember { mutableIntStateOf(0) }
     var playing by remember { mutableStateOf(false) }
     var rate by remember { mutableIntStateOf(1) }
@@ -310,15 +310,22 @@ private fun LogDetail(vm: AppViewModel, target: LogTarget, onBack: () -> Unit) {
     LaunchedEffect(target.mac) {
         loading = true
         points = emptyList()
+        loadedCount = 0
         val first = vm.repo.loadLogPoints(target.mac, 0, PER_PAGE)
         val matched = first?.matched ?: 0
-        pageCount = min(MAX_PAGES, maxOf(1, ceil(matched.toDouble() / PER_PAGE).toInt()))
+        // 不设页数上限：设备端是环形日志，写满后自动覆盖最旧的记录，
+        // 所以 matched 就是当前真实可看的条数，全部翻完即可。
+        pageCount = maxOf(1, ceil(matched.toDouble() / PER_PAGE).toInt())
         val pages = mutableListOf<List<LogPoint>>()
-        if (first != null) pages.add(first.points.reversed())
+        if (first != null) {
+            pages.add(first.points.reversed())
+            loadedCount += first.points.size
+        }
         for (p in 1 until pageCount) {
             val pg = vm.repo.loadLogPoints(target.mac, p * PER_PAGE, PER_PAGE)
             if (pg == null || pg.points.isEmpty()) break
             pages.add(pg.points.reversed())
+            loadedCount += pg.points.size
         }
         val path = mutableListOf<LogPoint>()
         for (p in pages.indices.reversed()) path.addAll(pages[p])
@@ -388,7 +395,8 @@ private fun LogDetail(vm: AppViewModel, target: LogTarget, onBack: () -> Unit) {
 
         if (loading) {
             Text(
-                "正在读取 ${target.count} 条记录（最多 300 条）…",
+                if (loadedCount > 0) "正在读取 ${target.count} 条记录…（已读取 $loadedCount 条）"
+                else "正在读取 ${target.count} 条记录…",
                 fontSize = 12.sp,
                 color = CridGrey,
                 modifier = Modifier.padding(8.dp),
