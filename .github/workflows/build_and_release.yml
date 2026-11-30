@@ -123,7 +123,10 @@ jobs:
         MIN=$(echo "$V" | cut -d. -f2)
         PAT=$(echo "$V" | cut -d. -f3 | tr -cd '0-9')
         MAJ=${MAJ:-0}; MIN=${MIN:-0}; PAT=${PAT:-0}
-        CODE=$((10#$MAJ * 10000 + 10#$MIN * 100 + 10#$PAT))
+        # 末尾 *100：早期有本地包手填过 20400，原公式 2.0.x 最大 20099 追不上，
+        # 会一直报「已安装更高版本」；放大后每个新版本都稳压旧包。
+        # 必须与 android/app/build.gradle.kts 里的兜底公式保持一致。
+        CODE=$(( (10#$MAJ * 10000 + 10#$MIN * 100 + 10#$PAT) * 100 ))
         echo "name=$V" >> "$GITHUB_OUTPUT"
         echo "code=$CODE" >> "$GITHUB_OUTPUT"
 
