@@ -91,6 +91,7 @@ static TaskHandle_t  s_task = NULL;
 static volatile bool s_running = false;
 
 static rx_track_t s_tracks[CRID_RX_MAX_TRACKS];
+static rx_track_t s_scratch;          // 解码暂存：成功后才写回航迹表
 
 static volatile uint32_t s_total_packets = 0;
 static volatile uint32_t s_rid_detect = 0;
@@ -439,23 +440,49 @@ static void maybe_log(rx_track_t *t) {
  * 解析任务：出队 -> 定位航迹 -> 解码 -> 更新
  * ================================================================ */
 
-static rx_track_t *find_or_create(const uint8_t *mac) {
-    rx_track_t *free_slot = NULL;
+static rx_track_t *find_track(const uint8_t *mac) {
     for (int i = 0; i < CRID_RX_MAX_TRACKS; i++) {
-        if (s_tracks[i].active) {
-            if (memcmp(s_tracks[i].mac, mac, 6) == 0) return &s_tracks[i];
-        } else if (!free_slot) {
-            free_slot = &s_tracks[i];
+        if (s_tracks[i].active && memcmp(s_tracks[i].mac, mac, 6) == 0) {
+            return &s_tracks[i];
         }
     }
-    if (free_slot) {
-        memset(free_slot, 0, sizeof(*free_slot));
-        memcpy(free_slot->mac, mac, 6);
-        free_slot->active = true;
-        free_slot->first_seen_ms = esp_log_timestamp();
-        odid_initUasData(&free_slot->odid);
+    return NULL;
+}
+
+/* 只有解码成功的报文才允许建表项。
+ * 旧实现是"先按 MAC 建槽、再解码"，于是任何带 RID OUI 却解不出内容的帧也会长期
+ * 占着一个槽；它的 last_seen 被一直刷新，30 分钟回收永远轮不到它。跑一段时间后
+ * 槽位被这类 MAC 占满，真正的无人机就再也进不来（表现为"开机一阵后什么都搜不到"）。
+ * 表满时优先顶掉最久没信号的离线项，在线目标一律不动。 */
+static rx_track_t *alloc_track(const uint8_t *mac) {
+    rx_track_t *slot = NULL;
+    for (int i = 0; i < CRID_RX_MAX_TRACKS; i++) {
+        if (!s_tracks[i].active) {
+            slot = &s_tracks[i];
+            break;
+        }
     }
-    return free_slot;
+    if (slot == NULL) {
+        uint32_t now = esp_log_timestamp();
+        uint32_t oldest = 0;
+        for (int i = 0; i < CRID_RX_MAX_TRACKS; i++) {
+            rx_track_t *t = &s_tracks[i];
+            if (!t->active) continue;
+            uint32_t age = now - t->last_seen_ms;
+            if (age <= 10000) continue;              // 在线目标不抢占
+            if (slot == NULL || age > oldest) {
+                slot   = t;
+                oldest = age;
+            }
+        }
+    }
+    if (slot == NULL) return NULL;
+    memset(slot, 0, sizeof(*slot));
+    memcpy(slot->mac, mac, 6);
+    slot->active        = true;
+    slot->first_seen_ms = esp_log_timestamp();
+    odid_initUasData(&slot->odid);
+    return slot;
 }
 
 static void rx_parse_task(void *pv) {
@@ -465,13 +492,19 @@ static void rx_parse_task(void *pv) {
             continue;
         }
 
-        rx_track_t *t = find_or_create(msg.src_mac);
-        if (t == NULL) continue;   // 航迹表已满
-
-        t->last_seen_ms = esp_log_timestamp();
-        t->last_rssi = msg.rssi;
-        t->last_channel = msg.channel;
-        t->msg_count++;
+        // 先解码、后建表：解不出来的帧不再占航迹槽位（见 alloc_track 的注释）。
+        // 解码结果统一落在 s_scratch，成功后才写回航迹表——这样半截解析不会把
+        // 已经收到的数据擦掉，GB46750 的"位图缺项保留上次值"也仍然成立。
+        rx_track_t *t = find_track(msg.src_mac);
+        if (t != NULL) {
+            s_scratch.gb       = t->gb;
+            s_scratch.odid     = t->odid;
+            s_scratch.protocol = t->protocol;
+        } else {
+            memset(&s_scratch, 0, sizeof(s_scratch));
+            odid_initUasData(&s_scratch.odid);
+        }
+        rx_track_t *dst = &s_scratch;
 
         bool ok = false;
         // 策略 1: GB 46750-2025
@@ -495,26 +528,39 @@ static void rx_parse_task(void *pv) {
             int coff = fpos + nflags;
             if (major == 0x1 && dlen >= 1 && nflags >= 1 &&
                 coff + dlen <= msg.data_len) {
-                int items = decode_gb46750_content(t, &msg.data[fpos],
+                int items = decode_gb46750_content(dst, &msg.data[fpos],
                                                    &msg.data[coff], dlen);
                 if (items > 0) {
-                    t->protocol = RX_PROTO_GB46750;
+                    dst->protocol = RX_PROTO_GB46750;
                     ok = true;
                 }
             }
         }
         // 策略 2: GB 42590 / ASTM 打包（payload = [计数器][MessagePack 0xF1...]）
         if (!ok && msg.data_len >= 5 && msg.data[1] == 0xF1) {
-            if (decode_packed(t, msg.data, msg.data_len)) {
-                t->protocol = RX_PROTO_GB42590;
+            if (decode_packed(dst, msg.data, msg.data_len)) {
+                dst->protocol = RX_PROTO_GB42590;
                 ok = true;
             }
         }
 
-        if (ok) {
-            s_parse_ok++;
-            maybe_log(t);   // 轨迹持久化（内部已按 5 秒 / 30 米降采样）
+        if (!ok) continue;      // 坏帧直接丢：不建槽、不刷新时效、也不动已有数据
+
+        if (t == NULL) {
+            t = alloc_track(msg.src_mac);
+            if (t == NULL) continue;      // 槽位确实占满（全是在线目标）
         }
+        t->gb       = s_scratch.gb;
+        t->odid     = s_scratch.odid;
+        t->protocol = s_scratch.protocol;
+
+        t->last_seen_ms = esp_log_timestamp();
+        t->last_rssi    = msg.rssi;
+        t->last_channel = msg.channel;
+        t->msg_count++;
+
+        s_parse_ok++;
+        maybe_log(t);   // 轨迹持久化（内部已按 5 秒 / 30 米降采样）
     }
     vTaskDelete(NULL);
 }

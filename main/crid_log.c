@@ -124,15 +124,15 @@ static esp_err_t del_save(void) {
 }
 
 // 记录开关持久化：用户每拨一次就落 NVS，下次上电沿用上次的选择。
-// 出厂/擦除后没有这个键 ⇒ 默认关闭，符合「不授时就不写记录」的原则。
+// 出厂/擦除后没有这个键 ⇒ 默认开启，装上就能记，不用先去网页拨开关。
 static bool en_load(void) {
 #ifdef CRID_LOG_HOST_TEST
     return false;
 #else
     nvs_handle_t h;
-    uint8_t v = 0;
-    if (nvs_open(DEL_NS, NVS_READONLY, &h) != ESP_OK) return false;
-    if (nvs_get_u8(h, EN_KEY, &v) != ESP_OK) v = 0;
+    uint8_t v = 1;
+    if (nvs_open(DEL_NS, NVS_READONLY, &h) != ESP_OK) return true;
+    if (nvs_get_u8(h, EN_KEY, &v) != ESP_OK) v = 1;
     nvs_close(h);
     return v != 0;
 #endif
@@ -416,8 +416,9 @@ esp_err_t crid_log_init(void) {
 #endif
 
     s_ready = true;
-    ESP_LOGI(TAG, "轨迹日志就绪：%u 扇区 / %u 条容量，已存 %u 条，写指针 %u/%u",
-             s_secs, (unsigned)capacity(), (unsigned)s_count, s_wsec, s_wslot);
+    ESP_LOGI(TAG, "轨迹日志就绪：%u 扇区 / %u 条容量，已存 %u 条，写指针 %u/%u，记录开关=%s",
+             s_secs, (unsigned)capacity(), (unsigned)s_count, s_wsec, s_wslot,
+             s_enabled ? "开" : "关");
     return ESP_OK;
 }
 

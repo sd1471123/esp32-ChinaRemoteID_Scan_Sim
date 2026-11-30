@@ -696,9 +696,9 @@ static const char PAGE_HTML[] =
 "</div>"
 "</div>"
 "<details class='tip'><summary>说明：记录了什么、能存多久、时间为什么不对</summary><div>"
-"<b>记录默认关闭</b>：设备没有 RTC，上电时时间是空的，先写下的条目只能记「上电计时」。"
-"所以固件上电<b>不会自动开始记录</b>，请在<b>授时成功</b>（页面顶部「运行模式」里那条状态变绿）之后再点开开关。"
-"开关<i>每拨一次就存进设备</i>，断电重启会沿用你上次的选择；想回到默认就在页面上关掉它。"
+"<b>记录默认开启</b>：设备没有 RTC，上电时时间是空的，先写下的条目只能记「上电计时」。"
+"新机或擦除后上电<b>就会开始记录</b>，不用先去拨开关；想要更准的时间，可在<b>授时成功</b>（页面顶部「运行模式」里那条状态变绿）之后再关注记录。"
+"开关<i>每拨一次就存进设备</i>，断电重启会沿用你上次的选择。"
 "<br>授时<b>不会</b>替你打开记录，开关始终由你决定，看到「记录：开」才是真的在记。"
 "<br>只有<b>接收模式</b>才写入。每个目标<b>最快 5 秒一条</b>，位置变化超过 30 米时补记一条，"
 "所以高速飞行时点更密、悬停时最省。每条 64 字节，分区 4 MB 约 6.5 万条："
@@ -1610,7 +1610,7 @@ static const char PAGE_HTML[] =
 "let lgPath=[],lgPages=[],lgMatched=0,lgLoading=false;"
 "let lgOpen='';"
 "let lgHasMap=false;"
-"const LG_PER=30,LG_MAXP=10;"
+"const LG_PER=30;"
 "function fmtKB(n){n=Number(n)||0;if(n>=1048576)return (n/1048576).toFixed(2)+' MB';"
 "return (n/1024).toFixed(0)+' KB';}"
 "function pad2(x){return String(x).padStart(2,'0');}"
@@ -1671,7 +1671,7 @@ static const char PAGE_HTML[] =
 "lgMarkSel();}"
 "function lgRev(a){return (a||[]).slice().reverse();}"
 "function lgPageCount(){"
-"let n=Math.ceil(lgMatched/LG_PER);if(n<1)n=1;if(n>LG_MAXP)n=LG_MAXP;return n;}"
+"let n=Math.ceil(lgMatched/LG_PER);if(n<1)n=1;return n;}"
 "function lgAllLoaded(){"
 "const n=lgPageCount();"
 "for(let p=0;p<n;p++){if(!lgPages[p])return false;}return true;}"
@@ -1755,7 +1755,6 @@ static const char PAGE_HTML[] =
 "h+='<button type=\"button\" data-pg=\"'+(lgPage+1)+'\"'+(lgPage>=pages-1?' disabled':'')"
 "+'>下一页</button>';"
 "h+='<span class=\"info\">第 '+(lgPage+1)+' / '+pages+' 页 · 每页 '+LG_PER+' 条 · 共 '+mine+' 条'"
-"+(mine>LG_PER*LG_MAXP?('（只保留最近 '+(LG_PER*LG_MAXP)+' 条，更早的请导出 CSV）'):'')"
 "+'</span>';"
 "box.innerHTML=h;"
 "Array.prototype.forEach.call(box.querySelectorAll('button[data-pg]'),function(b){"
@@ -2489,7 +2488,12 @@ static esp_err_t handler_rx(httpd_req_t *req) {
     crid_rx_track_t tracks[CRID_RX_MAX_TRACKS];
     int n = crid_rx_get_tracks(tracks);
     for (int i = 0; i < n; i++) {
+        // C5 跑起 AP+BLE 后空闲堆只有 30 KB 左右，而一台目标约 2.5 KB 的 cJSON。
+        // 槽位加到 12 之后，满目标时会把这个接口撑爆并返回 500（App 表现为“什么都没有”），
+        // 所以堆快见底时就少报几台，保证这一页永远能正常返回。
+        if (esp_get_free_heap_size() < 8192) break;
         cJSON *t = cJSON_CreateObject();
+        if (t == NULL) break;
         char mac[18];
         snprintf(mac, sizeof(mac), "%02X:%02X:%02X:%02X:%02X:%02X",
                  tracks[i].mac[0], tracks[i].mac[1], tracks[i].mac[2],
@@ -2717,8 +2721,9 @@ static esp_err_t handler_log_points(httpd_req_t *req) {
         return ESP_FAIL;
     }
     // matched 用于算总页数；带 mac 过滤时它才是这个目标的条数（st.count 是全部目标合计）
+    // scan_max 传 0 = 扫满整个环形日志，不再只回扫最新 6000 条（约 1 小时就会翻不到更早的）
     uint32_t matched = 0;
-    int n = crid_log_points(filter ? mac : NULL, offset, limit, pts, 6000, &matched);
+    int n = crid_log_points(filter ? mac : NULL, offset, limit, pts, 0, &matched);
 
     cJSON *j = cJSON_CreateObject();
     cJSON *arr = cJSON_AddArrayToObject(j, "points");
@@ -3502,7 +3507,8 @@ esp_err_t crid_web_start(cn_crid_config_t *config) {
         // 蓝牙桥接一次一条连接；明文只剩「浏览器访问 http:// 拿到 302」这一种用途，
         // 一跳就走到 https，2 个槽足够，其余 socket 全留给 HTTPS。
         http_cfg.max_open_sockets = 2;
-        http_cfg.stack_size = 4096;
+        // 默认 4KB 栈对 /api/rx 的快照数组偏紧（槽位已加到 12），统一给 8KB
+        http_cfg.stack_size = 8192;
     } else {
         // 降级路径：跟以前一样，全部 handler 挂到 80 端口
         // 槽位数必须覆盖 uris[] 全部条目（IDF 6.1 默认为 8，路由表已 19 条），

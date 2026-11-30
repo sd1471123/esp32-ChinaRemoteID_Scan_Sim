@@ -21,7 +21,7 @@
 extern "C" {
 #endif
 
-#define CRID_RX_MAX_TRACKS 8      // 最多同时追踪的无人机数量
+#define CRID_RX_MAX_TRACKS 12      // 最多同时追踪的无人机数量
 
 // 协议类型（与接收端固件 crid_rx_types.h 保持一致）
 #define RX_PROTO_UNKNOWN   0
