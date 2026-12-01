@@ -136,7 +136,8 @@ jobs:
         chmod +x gradlew
         ./gradlew assembleDebug --no-daemon \
           -PappVersion=${{ steps.ver.outputs.name }} \
-          -PappVersionCode=${{ steps.ver.outputs.code }}
+          -PappVersionCode=${{ steps.ver.outputs.code }} \
+          -PamapKey=${{ secrets.AMAP_KEY }}
         cp app/build/outputs/apk/debug/app-debug.apk \
            ../CRID-Scanner-${{ steps.ver.outputs.name }}.apk
 

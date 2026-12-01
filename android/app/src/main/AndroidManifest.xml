@@ -32,10 +32,10 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.CRID">
 
-        <!-- 高德 Android 地图 SDK Key（包名 com.crid.app，SHA1 见 README） -->
+        <!-- 高德 Android 地图 SDK Key：由 local.properties / CI Secret 注入，不进仓库 -->
         <meta-data
             android:name="com.amap.api.v2.apikey"
-            android:value="ad1b862ad441798804fc66ab4934b61d" />
+            android:value="${AMAP_KEY}" />
 
         <activity
             android:name=".ui.MainActivity"

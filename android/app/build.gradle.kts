@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -24,6 +26,17 @@ val appVersionCode = (
         }
     ).coerceAtLeast(1)
 
+// 高德 Android Key 不进仓库：优先 -PamapKey（CI 由 Secrets 注入），
+// 其次 android/local.properties 里的 amap.key（本地开发），都没有就留空，
+// 编出的 APK 只是没有底图，其余功能不受影响。
+val localProps = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+val amapKey: String = (project.findProperty("amapKey") as String?)
+    ?: localProps.getProperty("amap.key")
+    ?: ""
+
 android {
     namespace = "com.crid.app"
     compileSdk = 35
@@ -45,6 +58,7 @@ android {
         targetSdk = 35
         versionCode = appVersionCode
         versionName = appVersion
+        manifestPlaceholders["AMAP_KEY"] = amapKey
     }
 
     buildTypes {

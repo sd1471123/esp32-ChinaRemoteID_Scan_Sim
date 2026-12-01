@@ -350,8 +350,9 @@ APK 由 CI 在打 tag 时自动构建并附到 Release（`CRID-Scanner-<版本�
 **已知限制**
 
 - 连设备热点时手机通常没有外网，高德底图可能空白（标记与轨迹线不受影响），
-  离网用建议切换到蜂窝数据；自行编译时需在高德控制台按自己的包名与签名申请 Android Key，
-  写入 `AndroidManifest.xml` 的 `com.amap.api.v2.apikey` 元数据
+  离网用建议切换到蜂窝数据；自行编译时在高德控制台按自己的包名与签名申请 Android Key，
+  填到 `android/local.properties` 的 `amap.key`（CI 用仓库 Secret `AMAP_KEY`），
+  构建时注入 `AndroidManifest.xml` 的 `com.amap.api.v2.apikey` 元数据
 - 仓库只放源码；APK 用上面的命令自己编，`debug` 签名，正式分发请自建 release 签名
 - 更细的交接说明（踩坑记录、验收清单）见 `android/HANDOFF.md`
 
