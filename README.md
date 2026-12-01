@@ -350,8 +350,8 @@ APK 由 CI 在打 tag 时自动构建并附到 Release（`CRID-Scanner-<版本�
 **已知限制**
 
 - 连设备热点时手机通常没有外网，高德底图可能空白（标记与轨迹线不受影响），
-  离网用建议切换到蜂窝数据；App 的 Key 写在 `AndroidManifest.xml`（包名 `com.crid.app`，
-  调试/发布 SHA1 均为 `71:C3:5B:9C:7E:36:50:98:A0:FA:6F:54:F2:79:DA:80:17:61:43:02`）
+  离网用建议切换到蜂窝数据；自行编译时需在高德控制台按自己的包名与签名申请 Android Key，
+  写入 `AndroidManifest.xml` 的 `com.amap.api.v2.apikey` 元数据
 - 仓库只放源码；APK 用上面的命令自己编，`debug` 签名，正式分发请自建 release 签名
 - 更细的交接说明（踩坑记录、验收清单）见 `android/HANDOFF.md`
 
