@@ -1369,7 +1369,7 @@ static const char PAGE_HTML[] =
 "row('气压高度 (014)',t.altitude_baro===undefined?undefined:f1(t.altitude_baro)+' m');"
 "row('水平速度',f1(t.speed_horizontal)+' m/s');"
 "row('垂直速度 (012)',f1(t.speed_vertical)+' m/s');"
-"row('航向',f1(t.direction)+' °');"
+"row('航向',(t.direction>=360?'--':f1(t.direction)+' °'));"
 "if(t.has_op_loc){"
 "row('飞手纬度',f6(t.op_latitude));"
 "row('飞手经度',f6(t.op_longitude));"
@@ -1427,7 +1427,7 @@ static const char PAGE_HTML[] =
 "+cell(f6(t.longitude),'','经度','hl')"
 "+cell(f1(t.altitude_geo),'m','大地高度')"
 "+cell(f1(t.speed_horizontal),'m/s','水平速度')"
-"+cell(f1(t.direction),'°','航向')"
+"+cell(t.direction>=360?'--':f1(t.direction),(t.direction>=360?'':'°'),'航向')"
 "+cell(f1(t.speed_vertical),'m/s','垂直速度')"
 "+`</div>`;"
 // 副信息行：飞手位置与实名登记号同一行；操作员 ID 收进报文详情，不再占版面

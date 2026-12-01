@@ -3,6 +3,7 @@ package com.crid.app.ui
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Paint
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -60,6 +62,7 @@ fun MapScreen(state: UiState) {
             fitTick = fitTick,
             selfLat = selfLat,
             selfLon = selfLon,
+            onFitConsumed = { fitTick = 0 },
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -79,11 +82,11 @@ fun MapScreen(state: UiState) {
                 .padding(horizontal = 8.dp, vertical = 5.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            LegendDot(CridGreen, "无人机")
-            LegendDot(CridOrange, "飞手")
+            Text("无人机：", fontSize = 10.sp, color = CridGrey)
             LegendDot(protocolColor(4), "GB46750")
             LegendDot(protocolColor(3), "GB42590")
             LegendDot(protocolColor(0), "ASTM")
+            LegendDot(CridOrange, "飞手")
         }
 
         Column(
@@ -121,6 +124,7 @@ private fun LiveMap(
     fitTick: Int,
     selfLat: Double?,
     selfLon: Double?,
+    onFitConsumed: () -> Unit,
     modifier: Modifier,
 ) {
     val context = LocalContext.current
@@ -164,12 +168,14 @@ private fun LiveMap(
             if (t.hasPosition) {
                 val p = MapCoord.amap(t.latitude, t.longitude)
                 pts.add(p)
+                // 无人机点按协议着色，与图例一致；离线目标灰显
+                val dot = if (t.active) protocolColor(t.protocol) else Color(0xFF9CA3AF)
                 map.addMarker(
                     MarkerOptions()
                         .position(p)
                         .title(t.displayName)
                         .snippet("${protocolName(t.protocol)} · ${t.rssi} dBm")
-                        .icon(markerIcon(context, R.drawable.ic_marker_drone))
+                        .icon(dotIcon(context, dot.toArgb()))
                 )
             }
             if (t.has_op_loc && (t.op_latitude != 0.0 || t.op_longitude != 0.0)) {
@@ -202,6 +208,8 @@ private fun LiveMap(
             val builder = LatLngBounds.Builder()
             pts.forEach { builder.include(it) }
             runCatching { map.moveCamera(CameraUpdateFactory.newLatLngBounds(builder.build(), 90)) }
+            // 全览只生效一次：消费后清零，否则每次轮询都会把用户拖动的视角拉回来
+            if (fitTick > 0) onFitConsumed()
         } else if (pts.isEmpty() && selfPos != null) {
             // 没有无人机信号时默认落在自己的位置
             map.moveCamera(CameraUpdateFactory.newLatLngZoom(selfPos, 15f))
@@ -218,5 +226,24 @@ internal fun markerIcon(context: Context, res: Int): BitmapDescriptor {
     val canvas = Canvas(bitmap)
     drawable.setBounds(0, 0, size, size)
     drawable.draw(canvas)
+    return BitmapDescriptorFactory.fromBitmap(bitmap)
+}
+
+/* 无人机点：协议色实心圆 + 白边，和网页地图的样式保持一致 */
+internal fun dotIcon(context: Context, color: Int): BitmapDescriptor {
+    val density = context.resources.displayMetrics.density
+    val radius = 8f * density
+    val size = (radius * 2f + 4f * density).toInt().coerceAtLeast(1)
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    val c = size / 2f
+    paint.style = Paint.Style.FILL
+    paint.color = color
+    canvas.drawCircle(c, c, radius, paint)
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = 2f * density
+    paint.color = android.graphics.Color.WHITE
+    canvas.drawCircle(c, c, radius, paint)
     return BitmapDescriptorFactory.fromBitmap(bitmap)
 }

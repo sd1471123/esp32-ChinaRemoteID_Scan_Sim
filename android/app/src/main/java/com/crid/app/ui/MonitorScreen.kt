@@ -308,7 +308,8 @@ private fun TrackCard(track: Track, onNavigate: () -> Unit) {
                 ) {
                     Kv("水平速度", fmt1(track.speed_horizontal) + "m/s")
                     Kv("垂直速度", fmt1(track.speed_vertical) + "m/s")
-                    Kv("航向", fmt1(track.direction) + "°")
+                    // 361 是 OpenDroneID 规范里的“方向无效/未知”（INV_DIR），显示为 --
+                    Kv("航向", if (track.direction >= 360.0) "--" else fmt1(track.direction) + "°")
                 }
                 if (track.has_op_loc) {
                     Text(
