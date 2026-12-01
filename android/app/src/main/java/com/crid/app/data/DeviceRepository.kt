@@ -42,6 +42,9 @@ data class UiState(
     val message: String? = null,
     val otaProgress: Float? = null,
     val lastUpdate: Long = 0,
+    /** 手机自身 GPS 坐标（WGS-84），用于地图页无目标时显示自己的位置 */
+    val selfLat: Double? = null,
+    val selfLon: Double? = null,
 )
 
 /**
@@ -69,6 +72,8 @@ class DeviceRepository(context: Context) {
         fixLat = loc.latitude
         fixLon = loc.longitude
         fixAcc = if (loc.hasAccuracy()) loc.accuracy else 0f
+        // 同一份定位同时喂给地图页：没有无人机目标时地图默认显示手机自己的位置
+        _state.update { it.copy(selfLat = fixLat, selfLon = fixLon) }
     }
     private val json = Json {
         ignoreUnknownKeys = true

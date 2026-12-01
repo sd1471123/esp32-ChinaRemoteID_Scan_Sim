@@ -3,23 +3,29 @@
  * 隔离原则（与发射端地图互不干扰的关键）：
  *   1. 只向 window 暴露一个对象 RXMAP（boot/update/resize/focus/
  *      replay/replayMark/replayEnd），不新增其它全局变量；
- *   2. 全部状态收在闭包内（m / lay / hist / autoFit），绝不使用 map、opMarker、dMarker、
- *      circle、ginit、dotIcon、drawCircle 等发射端地图的变量与函数；
+ *   2. 全部状态收在闭包内（m / lay / hist / autoFit），绝不使用发射端的地图变量与函数；
  *   3. 容器 id 为 rxmap / rxmapbox，与发射端的 map 完全不同；
  *   4. 不依赖页面的 q()/fld()/esc()，自带工具函数，页面出问题也不会牵连这里；
  *   5. 全部 ES5 语法 + 字符串拼接（不用模板串），最大化兼容性；
  *   6. 任何异常都在内部捕获，失败只降级为纯列表，绝不影响配置页与接收列表。
  *
- * 航迹：按目标 mac 记录最近 200 个位置点，在线地图画 polyline、离线网格画折线；
+ * 底图：高德 Web JS API（window.AMap）。设备热点无外网/脚本加载失败时
+ * 自动改用 canvas 手绘网格，与旧版 Leaflet 时的行为一致。
+ *
+ * 坐标系：设备数据一律 WGS-84；只在喂给高德 API 前转成 GCJ-02，
+ * 数据本身（hist / 后端 JSON / 弹窗显示）保持 WGS-84 不变。
+ *
+ * 航迹：按目标 mac 记录最近 200 个位置点，在线地图画折线、离线网格画折线；
  * 目标离线后以灰点+灰虚线航迹展示，后端清除航迹时同步清理。
  */
 (function () {
-  var LB = null;           // Leaflet 引用：boot 时从 window.L 取，避免声明同名变量遮蔽全局
+  var AM = null;           // window.AMap 引用：boot 时取，避免声明同名变量遮蔽全局
   var m = null;            // 本模块自己的地图实例
-  var lay = {};            // mac -> { d:无人机点, o:飞手点, line:连线, trail:航迹线, ring:焦点环 }
-  var hist = {};           // mac -> [[纬度,经度],...] 飞行航迹（网格/地图两模式共用，最多 200 点）
+  var lay = {};            // mac -> { d:无人机点, o:飞手点, line:连线, trail:航迹线, ring:焦点环, t:原始目标 }
+  var hist = {};           // mac -> [[纬度,经度],...] 飞行航迹（WGS-84，最多 200 点）
   var autoFit = true;      // 是否自动缩放（用户手动拖动后置 false）
   var focusMac = null;     // 当前聚焦目标
+  var infoWin = null;      // 高德信息窗，复用避免反复创建
 
   function q(id) { return document.getElementById(id); }
 
@@ -34,6 +40,62 @@
   function protoColor(p) { return p === 4 ? '#5b21b6' : (p === 3 ? '#0369a1' : '#6b7280'); }
   function noPos(t) { return !t || t.latitude === 0 && t.longitude === 0; }
   function noOp(t) { return !t || !t.has_op_loc || t.op_latitude === 0 && t.op_longitude === 0; }
+
+  // ---- WGS-84 <-> GCJ-02 ----
+  // 只在地图渲染层转换；hist / 后端 JSON / 弹窗显示的坐标始终是 WGS-84
+  var PI = 3.1415926535897932384626, AXIS = 6378245.0, EE = 0.00669342162296594323;
+  function outCN(lat, lon) {
+    return !(lon > 73.66 && lon < 135.05 && lat > 3.86 && lat < 53.55);
+  }
+  function tLat(x, y) {
+    var r = -100 + 2 * x + 3 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x));
+    r += (20 * Math.sin(6 * x * PI) + 20 * Math.sin(2 * x * PI)) * 2 / 3;
+    r += (20 * Math.sin(y * PI) + 40 * Math.sin(y / 3 * PI)) * 2 / 3;
+    r += (160 * Math.sin(y / 12 * PI) + 320 * Math.sin(y * PI / 30)) * 2 / 3;
+    return r;
+  }
+  function tLon(x, y) {
+    var r = 300 + x + 2 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x));
+    r += (20 * Math.sin(6 * x * PI) + 20 * Math.sin(2 * x * PI)) * 2 / 3;
+    r += (20 * Math.sin(x * PI) + 40 * Math.sin(x / 3 * PI)) * 2 / 3;
+    r += (150 * Math.sin(x / 12 * PI) + 300 * Math.sin(x / 30 * PI)) * 2 / 3;
+    return r;
+  }
+  function w2g(lat, lon) {
+    if (outCN(lat, lon)) return [lat, lon];
+    var dLat = tLat(lon - 105, lat - 35), dLon = tLon(lon - 105, lat - 35);
+    var rad = lat / 180 * PI, magic = Math.sin(rad);
+    magic = 1 - EE * magic * magic;
+    var sq = Math.sqrt(magic);
+    dLat = dLat * 180 / (AXIS * (1 - EE) / (magic * sq) * PI);
+    dLon = dLon * 180 / (AXIS / sq * Math.cos(rad) * PI);
+    return [lat + dLat, lon + dLon];
+  }
+  function g2w(lat, lon) {
+    if (outCN(lat, lon)) return [lat, lon];
+    var wla = lat, wlo = lon;
+    for (var i = 0; i < 3; i++) {
+      var g = w2g(wla, wlo);
+      wla += lat - g[0]; wlo += lon - g[1];
+    }
+    return [wla, wlo];
+  }
+  // 高德坐标顺序是 [经度, 纬度]
+  function ampos(lat, lon) {
+    var g = w2g(lat, lon);
+    return [g[1], g[0]];
+  }
+  function boundsOf(pts) {
+    var minLat = 1e9, maxLat = -1e9, minLng = 1e9, maxLng = -1e9;
+    for (var i = 0; i < pts.length; i++) {
+      var p = pts[i], la = p.lat, lo = p.lng;
+      if (la < minLat) minLat = la;
+      if (la > maxLat) maxLat = la;
+      if (lo < minLng) minLng = lo;
+      if (lo > maxLng) maxLng = lo;
+    }
+    return new AM.Bounds([minLng, minLat], [maxLng, maxLat]);
+  }
 
   // ---- 飞行航迹 ----
   // 每个目标按 mac 记录最近 200 个位置点；网格与在线地图两种模式共用同一份数据
@@ -58,16 +120,8 @@
   // 航迹线样式：在线=协议色实线，离线=灰色虚线弱化
   function trailStyle(t) {
     return (t.active === false)
-      ? { color: '#9ca3af', weight: 2, opacity: 0.4, dashArray: '4,4' }
-      : { color: protoColor(t.protocol), weight: 2, opacity: 0.6, dashArray: null };
-  }
-
-  // 飞手位置用菱形图标，用 DOM 构造避免任何 HTML 字符串拼接
-  function planeIcon() {
-    var d = document.createElement('div');
-    d.style.cssText = 'width:12px;height:12px;background:#e67e22;border:2px solid #fff;'
-      + 'border-radius:3px;box-shadow:0 1px 3px rgba(0,0,0,.4);transform:rotate(45deg)';
-    return LB.divIcon({ className: '', html: d, iconSize: [12, 12], iconAnchor: [6, 6] });
+      ? { strokeColor: '#9ca3af', strokeWeight: 2, strokeOpacity: 0.4, strokeStyle: 'dashed' }
+      : { strokeColor: protoColor(t.protocol), strokeWeight: 2, strokeOpacity: 0.6 };
   }
 
   function popHtml(t, drone) {
@@ -99,8 +153,16 @@
     } catch (e) { /* 降级过程自身出错则静默 */ }
   }
 
+  function openInfo(pos, html) {
+    try {
+      if (!infoWin) infoWin = new AM.InfoWindow({ content: html, offset: new AM.Pixel(0, -12) });
+      else infoWin.setContent(html);
+      infoWin.open(m, pos);
+    } catch (e) {}
+  }
+
   // ---- 离线网格底图 ----
-  // 设备热点没有互联网时 Leaflet/瓦片都取不到，此时改用 canvas 手绘网格：
+  // 设备热点没有互联网时高德脚本/瓦片取不到，此时改用 canvas 手绘网格：
   // 与发射端同款（米/像素比例尺 + 网格线），但范围自动贴合当前所有目标，
   // 因此即使完全离线也能看出无人机与飞手的相对方位和距离。
   var mode = 'none';      // map | grid | none
@@ -253,41 +315,39 @@
 
   function fitNow() {
     try {
-      if (!m) return;
+      if (!m || !AM) return;
       var pts = [];
       for (var k in lay) {
         var l = lay[k];
-        if (l.d) pts.push(l.d.getLatLng());
-        if (l.o) pts.push(l.o.getLatLng());
+        if (l.d) pts.push(l.d.getCenter());
+        if (l.o) pts.push(l.o.getCenter());
       }
-      if (!LB) return;
-      if (pts.length > 1) m.fitBounds(LB.latLngBounds(pts).pad(0.25));
-      else if (pts.length === 1) m.setView(pts[0], 15);
+      if (!pts.length) return;
+      if (pts.length > 1) m.setBounds(boundsOf(pts));
+      else m.setZoomAndCenter(15, pts[0]);
     } catch (e) { /* 忽略 */ }
   }
 
   // 进入接收模式、容器已可见后调用：创建地图（幂等）
   function boot() {
     try {
-      // Leaflet 由页面 head 的 CDN 脚本提供。热点无互联网时取不到，
+      // 高德 JS 由页面 head 加载。热点无互联网或 Key 校验失败时取不到，
       // 此时不降级为纯列表，而是改用内置的离线网格底图继续展示位置
       var box = q('rxmapbox');
       if (!box) return;
-      var l = window.L;
-      if (!l || !l.map) {
+      if (window._mapfail || !window.AMap || !window.AMap.Map) {
         mode = 'grid';
         drawRxGrid(lastTracks || []);
         return;
       }
-      LB = l;
+      AM = window.AMap;
       var note = q('rxmapfail');
       if (note && note.parentNode) note.parentNode.removeChild(note);
       box.style.display = 'block';
       if (!m) {
-        m = l.map('rxmap').setView([22.5, 114.05], 13);
-        l.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-          { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(m);
-        m.on('dragstart zoomstart', function () { autoFit = false; });
+        m = new AM.Map('rxmap', { zoom: 13, center: [114.05, 22.5], viewMode: '2D' });
+        m.on('dragstart', function () { autoFit = false; });
+        m.on('zoomstart', function () { autoFit = false; });
         var fb = q('rxfit');
         if (fb) fb.onclick = function () { autoFit = true; fitNow(); };
       }
@@ -296,8 +356,8 @@
       if (gd) gd.style.display = 'none';
       var mp = q('rxmap');
       if (mp) mp.style.display = '';
-      // 容器刚从 display:none 变为可见，必须刷新尺寸，否则瓦片错位/空白
-      setTimeout(function () { try { m.invalidateSize(); } catch (e) {} }, 60);
+      // 容器刚从 display:none 变为可见，必须刷新尺寸，否则底图错位/空白
+      setTimeout(function () { try { m.resize(); } catch (e) {} }, 60);
     } catch (e) {
       fail('地图初始化失败：' + e);
     }
@@ -306,9 +366,9 @@
   // 容器显示状态变化后调用
   function resize() {
     try {
-      if (rm) rm.invalidateSize();
+      if (rm) rm.resize();
       if (mode === 'grid') { drawRxGrid(lastTracks || []); return; }
-      if (m) m.invalidateSize();
+      if (m) m.resize();
     } catch (e) {}
   }
 
@@ -326,7 +386,7 @@
       }
     }
     if (mode === 'grid') { drawRxGrid(lastTracks); return; }
-    if (mode !== 'map' || !m || !LB) {
+    if (mode !== 'map' || !m || !AM) {
       if (m) clearAll();
       return;
     }
@@ -336,83 +396,85 @@
       return;
     }
     try {
-      var seen = {}, l, pts = [];
+      var seen = {}, pts = [];
       for (i = 0; i < tracks.length; i++) {
         t = tracks[i];
         seen[t.mac] = 1;
-        l = lay[t.mac];
-        if (!l) l = lay[t.mac] = { d: null, o: null, line: null, trail: null, ring: null };
+        var l = lay[t.mac];
+        if (!l) l = lay[t.mac] = { d: null, o: null, line: null, trail: null, ring: null, t: t };
+        l.t = t;
         var off = (t.active === false);
 
         if (!noPos(t)) {
+          var dp = ampos(t.latitude, t.longitude);
           if (!l.d) {
-            l.d = LB.circleMarker([t.latitude, t.longitude], {
-              radius: 7, color: '#fff', weight: 2,
+            l.d = new AM.CircleMarker({ center: dp, radius: 7, strokeColor: '#fff', strokeWeight: 2,
               fillColor: off ? '#9ca3af' : protoColor(t.protocol),
-              fillOpacity: off ? 0.55 : 0.95
-            }).addTo(m);
-            l.d.bindPopup(popHtml(t, true));
+              fillOpacity: off ? 0.55 : 0.95, map: m });
+            l.d.on('click', (function (tt) {
+              return function () { openInfo(ampos(tt.latitude, tt.longitude), popHtml(tt, true)); };
+            })(t));
           } else {
-            l.d.setLatLng([t.latitude, t.longitude]);
-            l.d.setStyle({ fillColor: off ? '#9ca3af' : protoColor(t.protocol),
-                           fillOpacity: off ? 0.55 : 0.95 });
-            l.d.setPopupContent(popHtml(t, true));
+            l.d.setCenter(dp);
+            if (l.d.setOptions) l.d.setOptions({ fillColor: off ? '#9ca3af' : protoColor(t.protocol),
+                                                 fillOpacity: off ? 0.55 : 0.95 });
           }
-          pts.push(l.d.getLatLng());
+          pts.push(l.d.getCenter());
         } else if (l.d) {
-          m.removeLayer(l.d); l.d = null;
+          m.remove(l.d); l.d = null;
         }
 
         // 飞行航迹线：跟随目标位置历史逐段生长
         var h = hist[t.mac];
         if (h && h.length > 1) {
-          if (!l.trail) {
-            l.trail = LB.polyline(h.slice(), trailStyle(t)).addTo(m);
-          } else {
-            l.trail.setLatLngs(h.slice());
-            l.trail.setStyle(trailStyle(t));
-          }
+          var path = [];
+          for (var hi = 0; hi < h.length; hi++) path.push(ampos(h[hi][0], h[hi][1]));
+          if (!l.trail) l.trail = new AM.Polyline({ path: path, map: m });
+          else l.trail.setPath(path);
+          if (l.trail.setOptions) l.trail.setOptions(trailStyle(t));
         } else if (l.trail) {
-          m.removeLayer(l.trail); l.trail = null;
+          m.remove(l.trail); l.trail = null;
         }
 
         if (!noOp(t)) {
+          var op = ampos(t.op_latitude, t.op_longitude);
           if (!l.o) {
-            l.o = LB.circleMarker([t.op_latitude, t.op_longitude], {
-              radius: 6, color: '#fff', weight: 2, fillColor: '#e67e22', fillOpacity: 0.95
-            }).addTo(m);
-            l.o.bindPopup(popHtml(t, false));
+            l.o = new AM.CircleMarker({ center: op, radius: 6, strokeColor: '#fff', strokeWeight: 2,
+              fillColor: '#e67e22', fillOpacity: 0.95, map: m });
+            l.o.on('click', (function (tt) {
+              return function () { openInfo(ampos(tt.op_latitude, tt.op_longitude), popHtml(tt, false)); };
+            })(t));
           } else {
-            l.o.setLatLng([t.op_latitude, t.op_longitude]);
-            l.o.setPopupContent(popHtml(t, false));
+            l.o.setCenter(op);
           }
-          pts.push(l.o.getLatLng());
+          pts.push(l.o.getCenter());
           if (!l.line) {
-            l.line = LB.polyline([], { color: '#e67e22', weight: 1.5, dashArray: '5,5', opacity: 0.85 }).addTo(m);
+            l.line = new AM.Polyline({ path: [], strokeColor: '#e67e22', strokeWeight: 1.5,
+              strokeOpacity: 0.85, strokeStyle: 'dashed', map: m });
           }
-          l.line.setLatLngs([[t.op_latitude, t.op_longitude], [t.latitude, t.longitude]]);
+          l.line.setPath([op, ampos(t.latitude, t.longitude)]);
         } else {
-          if (l.o) { m.removeLayer(l.o); l.o = null; }
-          if (l.line) { m.removeLayer(l.line); l.line = null; }
+          if (l.o) { m.remove(l.o); l.o = null; }
+          if (l.line) { m.remove(l.line); l.line = null; }
         }
       }
-      // 清理已离线目标（后端 30 分钟后移除航迹时才会走到这里）
+      // 清理已移除目标（后端 30 分钟后移除航迹时才会走到这里）
       for (var k in lay) {
         if (seen[k]) continue;
         var x = lay[k];
-        if (x.d) m.removeLayer(x.d);
-        if (x.o) m.removeLayer(x.o);
-        if (x.line) m.removeLayer(x.line);
-        if (x.trail) m.removeLayer(x.trail);
-        if (x.ring) m.removeLayer(x.ring);
+        if (x.d) m.remove(x.d);
+        if (x.o) m.remove(x.o);
+        if (x.line) m.remove(x.line);
+        if (x.trail) m.remove(x.trail);
+        if (x.ring) m.remove(x.ring);
         delete lay[k];
         delete hist[k];
       }
       if (focusMac && lay[focusMac] && lay[focusMac].ring) {
-        var ll = lay[focusMac].d ? lay[focusMac].d.getLatLng()
-          : (lay[focusMac].o ? lay[focusMac].o.getLatLng() : null);
-        if (ll) lay[focusMac].ring.setLatLng(ll);
-        else { m.removeLayer(lay[focusMac].ring); lay[focusMac].ring = null; }
+        var c = lay[focusMac].d ? lay[focusMac].d.getCenter()
+          : (lay[focusMac].o ? lay[focusMac].o.getCenter() : null);
+        if (c) lay[focusMac].ring.setCenter(c);
+        else { m.remove(lay[focusMac].ring); lay[focusMac].ring = null; }
       }
       if (autoFit) fitNow();
     } catch (e) {
@@ -424,10 +486,11 @@
     try {
       for (var k in lay) {
         var x = lay[k];
-        if (x.d) m.removeLayer(x.d);
-        if (x.o) m.removeLayer(x.o);
-        if (x.line) m.removeLayer(x.line);
-        if (x.ring) m.removeLayer(x.ring);
+        if (x.d) m.remove(x.d);
+        if (x.o) m.remove(x.o);
+        if (x.line) m.remove(x.line);
+        if (x.trail) m.remove(x.trail);
+        if (x.ring) m.remove(x.ring);
         delete lay[k];
       }
       focusMac = null;
@@ -437,47 +500,48 @@
   // 点击接收列表卡片时聚焦到地图
   function focus(mac) {
     try {
-      if (mode !== 'map' || !m || !LB) return;
+      if (mode !== 'map' || !m || !AM) return;
       if (focusMac === mac) {            // 再点一次取消
         var old = lay[focusMac];
-        if (old && old.ring) { m.removeLayer(old.ring); old.ring = null; }
+        if (old && old.ring) { m.remove(old.ring); old.ring = null; }
         focusMac = null;
         autoFit = true;
         return;
       }
       if (focusMac && lay[focusMac] && lay[focusMac].ring) {
-        m.removeLayer(lay[focusMac].ring);
+        m.remove(lay[focusMac].ring);
         lay[focusMac].ring = null;
       }
       focusMac = mac;
       autoFit = false;
       var l = lay[mac];
       if (!l) return;
-      var t = l.d ? l.d.getLatLng() : (l.o ? l.o.getLatLng() : null);
-      if (!t) return;
-      l.ring = LB.circle(t, { radius: 55, color: '#0f8a4d', weight: 2, dashArray: '4,4', fill: false }).addTo(m);
-      m.setView(t, Math.max(m.getZoom(), 16));
-      if (l.d) l.d.openPopup();
-      else if (l.o) l.o.openPopup();
+      var c = l.d ? l.d.getCenter() : (l.o ? l.o.getCenter() : null);
+      if (!c) return;
+      l.ring = new AM.Circle({ center: c, radius: 55, strokeColor: '#0f8a4d',
+        strokeWeight: 2, strokeStyle: 'dashed', fillOpacity: 0, map: m });
+      m.setZoomAndCenter(Math.max(m.getZoom(), 16), c);
+      if (l.d) openInfo(c, popHtml(l.t, true));
+      else if (l.o) openInfo(c, popHtml(l.t, false));
     } catch (e) {}
   }
 
   // ---- 航线回放：历史轨迹卡内的独立小地图 ----
-  // 与实时地图共用同一个 Leaflet，但容器（lgmap）与图层全部独立，互不干扰。
-  // 容器不可见或没有 Leaflet 时返回 false，由页面自己退回 canvas 折线图。
+  // 与实时地图共用同一份高德 JS，但容器（lgmap）与图层全部独立，互不干扰。
+  // 容器不可见或高德不可用时返回 false，由页面自己退回 canvas 折线图。
   var rm = null, rlay = null, rpts = null;
 
   function replayEnd() {
     try {
-      if (rm) { rm.remove(); }
+      if (rm) { rm.destroy(); }
     } catch (e) {}
     rm = null; rlay = null; rpts = null;
   }
 
   function replay(boxId, pts) {
     try {
-      var l = window.L;
-      if (!l || !l.map) { replayEnd(); return false; }
+      if (window._mapfail || !window.AMap || !window.AMap.Map) { replayEnd(); return false; }
+      AM = window.AMap;
       var box = q(boxId);
       if (!box || box.clientWidth < 40 || box.clientHeight < 40) return false;
       var ll = [], i;
@@ -485,33 +549,31 @@
         var la = Number(pts[i].lat), lo = Number(pts[i].lon);
         if (!isFinite(la) || !isFinite(lo)) continue;
         if (la === 0 && lo === 0) continue;
-        ll.push([la, lo]);
+        ll.push(ampos(la, lo));
       }
       if (!ll.length) { replayEnd(); return false; }
-      LB = l;
       if (!rm) {
-        rm = l.map(boxId, { attributionControl: false, zoomControl: true });
-        l.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-          { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(rm);
+        rm = new AM.Map(boxId, { zoom: 13, center: ll[0], viewMode: '2D' });
         rlay = {
-          line: l.polyline([], { color: '#1565c0', weight: 4, opacity: 0.85 }).addTo(rm),
-          a: l.circleMarker([0, 0], { radius: 6, color: '#fff', weight: 2,
-            fillColor: '#0f8a4d', fillOpacity: 1 }).addTo(rm),
-          b: l.circleMarker([0, 0], { radius: 6, color: '#fff', weight: 2,
-            fillColor: '#c0392b', fillOpacity: 1 }).addTo(rm),
-          cur: l.circleMarker([0, 0], { radius: 7, color: '#1565c0', weight: 3,
-            fillColor: '#fff', fillOpacity: 1 }).addTo(rm)
+          line: new AM.Polyline({ path: [], strokeColor: '#1565c0', strokeWeight: 4,
+            strokeOpacity: 0.85, map: rm }),
+          a: new AM.CircleMarker({ center: [0, 0], radius: 6, strokeColor: '#fff', strokeWeight: 2,
+            fillColor: '#0f8a4d', fillOpacity: 1, map: rm }),
+          b: new AM.CircleMarker({ center: [0, 0], radius: 6, strokeColor: '#fff', strokeWeight: 2,
+            fillColor: '#c0392b', fillOpacity: 1, map: rm }),
+          cur: new AM.CircleMarker({ center: [0, 0], radius: 7, strokeColor: '#1565c0', strokeWeight: 3,
+            fillColor: '#fff', fillOpacity: 1, map: rm })
         };
       }
       rpts = ll;
-      rlay.line.setLatLngs(ll);
-      rlay.a.setLatLng(ll[0]);
-      rlay.b.setLatLng(ll[ll.length - 1]);
-      rlay.cur.setLatLng(ll[ll.length - 1]);
-      if (ll.length > 1) rm.fitBounds(l.latLngBounds(ll).pad(0.12), { maxZoom: 17 });
-      else rm.setView(ll[0], 17);
+      rlay.line.setPath(ll);
+      rlay.a.setCenter(ll[0]);
+      rlay.b.setCenter(ll[ll.length - 1]);
+      rlay.cur.setCenter(ll[ll.length - 1]);
+      if (ll.length > 1) rm.setBounds(boundsOf(ll));
+      else rm.setZoomAndCenter(17, ll[0]);
       // 面板刚显示出来时容器尺寸可能还没定，下一帧再刷一次
-      setTimeout(function () { try { rm.invalidateSize(); } catch (e) {} }, 60);
+      setTimeout(function () { try { rm.resize(); } catch (e) {} }, 60);
       return true;
     } catch (e) {
       replayEnd();
@@ -523,10 +585,8 @@
     try {
       if (!rm || !rlay || !rpts || !rpts.length) return;
       var k = (i < 0 || i >= rpts.length) ? rpts.length - 1 : i;
-      rlay.cur.setLatLng(rpts[k]);
-      if (!rm.getBounds().contains(rpts[k])) {
-        rm.panTo(rpts[k], { animate: false });
-      }
+      rlay.cur.setCenter(rpts[k]);
+      if (!rm.getBounds().contains(rpts[k])) rm.panTo(rpts[k]);
     } catch (e) {}
   }
 

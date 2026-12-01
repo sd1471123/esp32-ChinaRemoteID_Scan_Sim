@@ -477,7 +477,8 @@ private fun openMapApp(context: Context, lat: Double, lon: Double, name: String,
     val encodedName = Uri.encode(name)
     val candidates = if (amap) {
         listOf(
-            Intent(Intent.ACTION_VIEW, Uri.parse("amapuri://route/plan/?dlat=$lat&dlon=$lon&dname=$encodedName&dev=0&t=0"))
+            // 设备坐标是 WGS-84：dev=1 让高德自行纠偏，不能再传 GCJ-02 值
+            Intent(Intent.ACTION_VIEW, Uri.parse("amapuri://route/plan/?dlat=$lat&dlon=$lon&dname=$encodedName&dev=1&t=0"))
                 .setPackage("com.autonavi.minimap"),
             Intent(Intent.ACTION_VIEW, Uri.parse("https://uri.amap.com/navigation?to=$lon,$lat,$encodedName&mode=car&coordinate=wgs84&callnative=1")),
         )

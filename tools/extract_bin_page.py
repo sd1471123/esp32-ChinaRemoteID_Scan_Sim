@@ -40,7 +40,7 @@ else:
         "无自检诊断代码": "selfCheck" not in page and "__probe" not in page,
         # 接收端地图架构：容器与 /rxmap.js 引用在页面里，建图逻辑必须仍在独立资源中
         "地图容器与独立资源引用在": "rxmapbox" in page and "/rxmap.js" in page,
-        "接收端地图逻辑不内联": "L.map('rxmap')" not in page and "initRxMap" not in page,
+        "接收端地图逻辑不内联": "AM.Map('rxmap')" not in page and "initRxMap" not in page,
         # 运行模式：接收/发射二选一 radio（不再是两个独立 checkbox）
         "角色拨动开关在": "name='role'" in page and "name='tx_en'" not in page,
         # 说明信息默认折叠（details 无 open 属性）
@@ -69,7 +69,7 @@ try:
 except Exception as e:
     plain = ""
     print("FAIL PAGE_HTML_GZ 解压失败:", e); ok = False
-markers = ["</html>", "async function pollRx", "unpkg.com/leaflet@1.9.4/dist/leaflet.js", "/rxmap.js"]
+markers = ["</html>", "async function pollRx", "webapi.amap.com/maps?v=2.0", "/rxmap.js"]
 cond_len = len(blob) == declared
 cond_marks = all(mk in plain for mk in markers)
 print("PAGE_HTML_GZ: %d 字节(声明 %d) 在bin中=%s 解压后 %d 字节 标记=%s"

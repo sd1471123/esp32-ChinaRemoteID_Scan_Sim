@@ -505,9 +505,31 @@ int crid_log_points(const uint8_t mac[6], uint32_t skip, uint32_t limit,
     uint32_t lim = limit < s_count ? limit : s_count;
     if (scan_max == 0 || scan_max > s_count) scan_max = s_count;
 
+    // 逐条 esp_partition_read 扫一整圈（4 MB / 6.5 万条）要一秒多，httpd 任务会被
+    // 拖死；改成按扇区整块读 + 缓存，一次请求最多 1024 次读。分配不到就退回逐条读。
+    uint8_t *buf = (uint8_t *)malloc(SECTOR_SIZE);
+    int cache_sec = -1;
+
     for (uint32_t i = 0; i < scan_max; i++) {
+        uint32_t abs = (na + cap - i) % cap;
+        uint16_t sec = (uint16_t)(abs / PER_SEC);
+        uint16_t slt = (uint16_t)(abs % PER_SEC);
         crid_log_rec_t r;
-        if (!read_abs((na + cap - i) % cap, &r)) continue;
+        bool ok;
+        if (buf != NULL) {
+            if (sec != cache_sec) {
+                if (esp_partition_read(s_part, sec_off(sec), buf, SECTOR_SIZE) != ESP_OK) {
+                    cache_sec = -1;
+                    continue;
+                }
+                cache_sec = sec;
+            }
+            memcpy(&r, buf + (size_t)slt * CRID_LOG_REC_SIZE, CRID_LOG_REC_SIZE);
+            ok = rec_live(&r);
+        } else {
+            ok = read_abs(abs, &r);
+        }
+        if (!ok) continue;
         if (mac != NULL && memcmp(r.mac, mac, 6) != 0) continue;
         hit++;
         // skip 之前的是"更新的一页"，直接数过去但不拷出来
@@ -517,6 +539,7 @@ int crid_log_points(const uint8_t mac[6], uint32_t skip, uint32_t limit,
             if (matched == NULL && n >= lim) break;
         }
     }
+    free(buf);
     if (matched != NULL) *matched = hit;
     return (int)n;
 }

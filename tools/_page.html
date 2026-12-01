@@ -1,8 +1,8 @@
 <!DOCTYPE html><html lang='zh'><head><meta charset='utf-8'>
 <meta name='viewport' content='width=device-width,initial-scale=1'>
 <title>ESP32-ChinaRemoteID_Scan_Sim</title>
-<link rel='stylesheet' href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'/>
-<script src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js' onerror='window._mapfail=1'></script>
+<script>window._AMapSecurityConfig={securityJsCode:'21d17ffedc2a17c8c0f6336715436edd'};</script>
+<script src='https://webapi.amap.com/maps?v=2.0&key=64d13c14239ff32198b4a902f7fd3722' onerror='window._mapfail=1'></script>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 body{font-family:-apple-system,'Segoe UI',Roboto,'PingFang SC','Microsoft YaHei',sans-serif;
@@ -402,7 +402,7 @@ background:linear-gradient(90deg,#0f8a4d,#16a35f);transition:width .18s}
 <div class='dd-panel'><div class='dd-list' id='ddlist'></div></div></div>
 <details class='tip'><summary>说明：预设如何生成序列号</summary><div>
 预设按机型前缀补足 20 位序列号，并填入机型名称与机型代码。
-只收录 FAA UAS Declaration of Compliance 里已登记序列号的机型；Neo / Flip / Mini 2 SE / Mini 4K / Lito 等未登记型号不提供预设，避免生成无效序列号。
+只收录 FAA UAS Declaration of Compliance 里已登记序列号的机型；Neo / Flip / Mini 2 SE / Mini 4K / Lito 等未登记型号作为测试预设列出，下拉框里名称带 `-?-` 标记，但发射报文里的机型名称不带该标记。
 每个前缀都可在 uasdoc.faa.gov 的 Serial Numbers 里逐条核对，未给序列号的机型（如 Alta X）不在列表中。
 机型代码为 RID 标准 16 类航空器类别码。序列号可手动微调，其他品牌在「其他厂商」分组。
 两个标准均广播该序列号。</div></details>
@@ -597,19 +597,19 @@ background:linear-gradient(90deg,#0f8a4d,#16a35f);transition:width .18s}
 </div>
 </div>
 <details class='tip'><summary>说明：记录了什么、能存多久、时间为什么不对</summary><div>
-<b>记录默认关闭</b>：设备没有 RTC，上电时时间是空的，先写下的条目只能记「上电计时」。
-所以固件上电<b>不会自动开始记录</b>，请在<b>授时成功</b>（页面顶部「运行模式」里那条状态变绿）之后再点开开关。
-开关<i>每拨一次就存进设备</i>，断电重启会沿用你上次的选择；想回到默认就在页面上关掉它。
+<b>记录默认开启</b>：设备没有 RTC，上电时时间是空的，先写下的条目只能记「上电计时」。
+新机或擦除后上电<b>就会开始记录</b>，不用先去拨开关；想要更准的时间，可在<b>授时成功</b>（页面顶部「运行模式」里那条状态变绿）之后再关注记录。
+开关<i>每拨一次就存进设备</i>，断电重启会沿用你上次的选择。
 <br>授时<b>不会</b>替你打开记录，开关始终由你决定，看到「记录：开」才是真的在记。
 <br>只有<b>接收模式</b>才写入。每个目标<b>最快 5 秒一条</b>，位置变化超过 30 米时补记一条，
 所以高速飞行时点更密、悬停时最省。每条 64 字节，分区 4 MB 约 6.5 万条：
 单目标约 90 小时，五个目标同时约 18 小时；写满后自动覆盖最旧的记录，不需要手动清理。
 <br>一条记录就是一次位置快照：时间、MAC、UAS ID 前 14 位、经纬度、大地高度、相对高度、
 水平/垂直速度、航向、机型、运行状态、协议、信号强度。<b>不保存原始报文</b>。
-<br>网页<b>每页 30 条、最多翻 10 页</b>（共最近 300 条）：再往前的记录不占设备内存去翻页，
+<br>网页<b>每页 30 条、页数不封顶</b>，可以一直翻到最早的记录（分区写满后新记录自动覆盖最旧的）；
 点「导出 CSV」把该目标<b>全部</b>记录下载下来用电脑看。
-<br>点目标行的「<b>看轨迹</b>」打开航线回放：打开后网页会把<b>这 10 页依次取回、合并成一条完整航线</b>
-（最多 300 条，合并时底部会显示进度），地图上画出整条连线、起点（绿）、终点（红）与当前点（白圈）；
+<br>点目标行的「<b>看轨迹</b>」打开航线回放：打开后网页会把<b>各页依次取回、合并成一条完整航线</b>
+（合并时底部会显示进度），地图上画出整条连线、起点（绿）、终点（红）与当前点（白圈）；
 「播放」按时间顺序走完全部记录，回放到哪一页上方的表格就自动翻到哪一页并高亮该行，速度可选 1x/2x/4x。
 地图瓦片需要手机联网，没有网络时自动换成内置的比例网格（仍有轨迹形状与比例尺）。
 <br>设备没有 RTC，<b>时间以手机为准</b>：打开本页时会把手机时间同步给设备，
@@ -670,6 +670,28 @@ background:linear-gradient(90deg,#0f8a4d,#16a35f);transition:width .18s}
 修改 SSID / 信道 / 广播间隔保存后需重新连接热点。配置已持久化，断电不丢失。</p>
 </div>
 <script>
+const PI=3.1415926535897932384626,A=6378245.0,EE=0.00669342162296594323;
+function outCN(la,lo){return !(lo>73.66&&lo<135.05&&la>3.86&&la<53.55);}
+function tLat(x,y){let r=-100+2*x+3*y+0.2*y*y+0.1*x*y+0.2*Math.sqrt(Math.abs(x));
+r+=(20*Math.sin(6*x*PI)+20*Math.sin(2*x*PI))*2/3;
+r+=(20*Math.sin(y*PI)+40*Math.sin(y/3*PI))*2/3;
+r+=(160*Math.sin(y/12*PI)+320*Math.sin(y*PI/30))*2/3;return r;}
+function tLon(x,y){let r=300+x+2*y+0.1*x*x+0.1*x*y+0.1*Math.sqrt(Math.abs(x));
+r+=(20*Math.sin(6*x*PI)+20*Math.sin(2*x*PI))*2/3;
+r+=(20*Math.sin(x*PI)+40*Math.sin(x/3*PI))*2/3;
+r+=(150*Math.sin(x/12*PI)+300*Math.sin(x/30*PI))*2/3;return r;}
+function cridW2G(la,lo){if(outCN(la,lo))return [la,lo];
+let dLat=tLat(lo-105,la-35),dLon=tLon(lo-105,la-35);
+let rad=la/180*PI,magic=Math.sin(rad);magic=1-EE*magic*magic;
+let sq=Math.sqrt(magic);
+dLat=dLat*180/(A*(1-EE)/(magic*sq)*PI);
+dLon=dLon*180/(A/sq*Math.cos(rad)*PI);
+return [la+dLat,lo+dLon];}
+function cridG2W(la,lo){if(outCN(la,lo))return [la,lo];
+let wla=la,wlo=lo;
+for(let i=0;i<3;i++){const g=cridW2G(wla,wlo);wla+=la-g[0];wlo+=lo-g[1];}
+return [wla,wlo];}
+function apos(la,lo){const g=cridW2G(la,lo);return [g[1],g[0]];}
 let map=null,opMarker=null,dMarker=null,live=null,circle=null,ginit=false;
 let trailPts=[],trailLine=null;
 const F=['uas_id','drone_name','operator_id','realname_id','ssid','ap_password','channel','beacon_interval_ms','ua_type',
@@ -692,9 +714,9 @@ function autoDrone(la,lo){pickLL(la+D_OFF[0],lo+D_OFF[1]);}
 function ptarget(){const r=document.querySelector('input[name=pt]:checked');
 return r?r.value:'op';}
 function syncMarkers(){const d=baseLL(),o=opLL();
-if(opMarker)opMarker.setLatLng(o);
-if(dMarker)dMarker.setLatLng(d);
-if(map&&opMarker)map.panTo(o);
+if(opMarker)opMarker.setPosition(apos(o[0],o[1]));
+if(dMarker)dMarker.setPosition(apos(d[0],d[1]));
+if(map&&opMarker)map.panTo(apos(o[0],o[1]));
 if(typeof drawCircle==='function')drawCircle();
 if(!map){gbase=o;gpick=null;if(typeof drawGrid==='function')drawGrid();}}
 function applyPick(t,la,lo){
@@ -761,19 +783,27 @@ const MDL=[['消费级',[['1581F0M6','Mavic 2 Zoom'],['1581F11V','Phantom 4 Pro 
 ['1581F67P','Mavic 3 Classic'],['1581F67Q','Mavic 3 Pro'],['1581F6L5','Mini 3 Pro'],
 ['1581F6MK','Mavic 3 Pro Cine'],['1581F6N8','Air 3'],['1581F6Z9','Mini 4 Pro'],
 ['1581F895','Air 3S'],['1581F8LQ','Mavic 4 Pro (64GB)'],['1581F986','Mavic 4 Pro (512GB)'],
-['1581F9DE','Mini 5 Pro']]],['穿越机',[['1581F37Q','FPV'],['1581F4QW','Avata'],['1581F6W8','Avata 2'],
-['1581FA8J','Avata 360'],['1581FBLK','Avata 360']]],['行业级',[['1581F0UY','Phantom 4 RTK'],
-['1581F1ZN','Matrice 300 RTK'],['1581F4BN','Matrice 30'],
+['1581F9DE','Mini 5 Pro'],['1581F6CD','Mini 2 SE',1],['1581F8PJ','Mini 4K',1],
+['1581FANL','Mini 5 Pro (4G)',1],['1581FB34','Lito X1',1],['1581FBV5','Lito 1',1],
+['1778S000','SplashDrone 4',1],['P208904','Skydio 2 / 2+',1],['PF723000','Rolling Spider',1],
+['PF727078','Mambo FLY',1],['YUNQ4KPUS','Q500 4K Typhoon',1]]],['穿越机',[['1581F37Q','FPV'],
+['1581F4QW','Avata'],['1581F6W8','Avata 2'],['1581FA8J','Avata 360'],['1581FBLK','Avata 360'],
+['1581F7V2','Flip',1],['1581F87L','Neo',1],['1581FA6Q','Neo 2',1]]],['行业级',[
+['1581F0UY','Phantom 4 RTK'],['1581F1ZN','Matrice 300 RTK'],['1581F4BN','Matrice 30'],
 ['1581F4GC','Mavic 2 Enterprise Advanced'],['1581F4Z4','Inspire 3'],['1581F5BK','Matrice 30T'],
 ['1581F5BL','Matrice 30 (机场版)'],['1581F5BM','Matrice 30T (机场版)'],['1581F5FH','Mavic 3E'],
 ['1581F5FJ','Mavic 3T'],['1581F5FK','Mavic 3M'],['1581F62H','Matrice 30T'],
 ['1581F6GK','Matrice 350 RTK'],['1581F6Q8','Matrice 3TD'],['1581F6QA','Matrice 3D'],
 ['1581F7FV','Matrice 4E'],['1581F7K3','Matrice 4T'],['1581F8DB','Matrice 400'],
-['1581F8HG','Matrice 4TD'],['1581F8HH','Matrice 4D'],['1581FBEX','Matrice 3TA']]],['植保',[
-['1581F446','Agras T10'],['1581F446','Agras T30'],['1581F574','Agras T20P'],
-['1581F574','Agras T40'],['1581F6BU','Agras T50'],['1581F836','Agras T25P'],
-['1581F8ZL','Agras T100'],['1581F8ZX','Agras T70P']]],['物流',[['1581F7C6','FlyCart 30'],
-['1581FAN4','FlyCart 100']]],['其他厂商',[['1748FEV4AL','Autel Alpha'],
+['1581F8HG','Matrice 4TD'],['1581F8HH','Matrice 4D'],['1581FBEX','Matrice 3TA'],
+['1701A000','Percepto Max',1],['1701A001','Percepto Sparrow',1],['1701A002','Percepto Air',1],
+['SDR35V1','Skydio X2',1],['SR47PCV','Skydio X10',1],['YUNH5ETWET','H520 Hexacopter',1],
+['YUNH920202EU','Tornado H920',1],['YUNTYH3EU','Typhoon H3',1]]],['植保',[['1581F446','Agras T10'],
+['1581F446','Agras T30'],['1581F574','Agras T20P'],['1581F574','Agras T40'],
+['1581F6BU','Agras T50'],['1581F836','Agras T25P'],['1581F8ZL','Agras T100'],
+['1581F8ZX','Agras T70P'],['1581FAE3','Agras T70S',1],['1758X000','P150 Max',1],
+['1758X001','P100 Pro',1],['1758X002','P100',1],['1758X003','V40',1]]],['物流',[
+['1581F7C6','FlyCart 30'],['1581FAN4','FlyCart 100']]],['其他厂商',[['1748FEV4AL','Autel Alpha'],
 ['1748FDF2JD2924','Dragonfish Lite'],['1748FDF3JD3','Dragonfish Pro'],
 ['1748FDF1JD1','Dragonfish Standard'],['1748CHL7','EVO II'],['1748FEV2H','EVO II V3'],
 ['1748CLTC','EVO Lite'],['1748CLT09214','EVO Lite'],['1748CLTG9214910','EVO Lite'],
@@ -785,10 +815,13 @@ const MDL=[['消费级',[['1581F0M6','Mavic 2 Zoom'],['1581F11V','Phantom 4 Pro 
 ['1863FPEG8223','XAG P150'],['1863F251','XAG P150 Max'],['1863F242','XAG P60'],
 ['1644FMD4100000007','md4-1000'],['1644FMD4300000001','md4-3000'],['1644FMD4E1VA0000','EasyOne'],
 ['1587A051','eBee X'],['1587A540','eBee TAC'],['1701DSPR','Percepto AirMax'],
-['1701DGAS','Percepto AirMax OGI'],['17444242','WingtraOne Gen II']]]];
+['1701DGAS','Percepto AirMax OGI'],['17444242','WingtraOne Gen II']]],['电影级',[
+['18179000','Alta X',1],['18179001','Alta X Gen2',1],['18179002','Alta 8',1]]],['测绘级',[
+['1587A002','eBee Geo',1],['1587A003','eBee RTK',1],['1688W001','WingtraOne GEN I',1]]]];
+const MDL_BAD=new Set();MDL.forEach(function(g){g[1].forEach(function(m){if(m[2])MDL_BAD.add(m[0])});});
 (function(){const dd=fld('dd'),bt=fld('ddbtn'),tx=fld('ddtxt'),ls=fld('ddlist');
-function pick(nm){const ps=[];
-MDL.forEach(function(g){g[1].forEach(function(m){if(m[1]===nm)ps.push(m[0]);});});
+function pick(nm,bad){const ps=[];
+MDL.forEach(function(g){g[1].forEach(function(m){if(m[1]===nm&&!!m[2]===!!bad)ps.push(m[0]);});});
 const p=ps[Math.floor(Math.random()*ps.length)];
 const cs='ABCDEFGHJKLMNPQRSTUVWXYZ0123456789';let sf='';
 const need=Math.max(20-p.length,0);
@@ -800,9 +833,9 @@ tx.textContent=nm;tx.classList.remove('ph');
 msg('已按 '+nm+' 生成预设（前缀 '+p+'）：序列号/机型名称/机型代码已填充，可手动微调后保存',true);}
 MDL.forEach(function(g){const hd=document.createElement('div');
 hd.className='dd-group';hd.textContent=g[0];ls.appendChild(hd);
-const seen={};g[1].forEach(function(m){if(seen[m[1]])return;seen[m[1]]=1;
-const it=document.createElement('div');it.className='dd-item';it.textContent=m[1];
-it.onclick=function(){pick(m[1]);dd.classList.remove('open');};
+const seen={};g[1].forEach(function(m){const lb=(m[2]?'-?-':'')+m[1];if(seen[lb])return;seen[lb]=1;
+const it=document.createElement('div');it.className='dd-item';it.textContent=lb;
+it.onclick=function(){pick(m[1],m[2]);dd.classList.remove('open');};
 ls.appendChild(it);});});
 bt.onclick=function(e){e.stopPropagation();dd.classList.toggle('open');};
 ls.onclick=function(e){e.stopPropagation();};
@@ -1206,6 +1239,7 @@ el.dataset.mac=t.mac;
 const stTxt=RXST[t.status]||('状态'+t.status);
 const air=(t.status===2);
 let name=t.drone_name||'';
+if(name){const bid=(t.uas_id||'').toUpperCase();MDL_BAD.forEach(function(bp){if(bid.indexOf(bp)===0)name='-?-'+name;});}
 if(!name)name=(t.protocol===4)?('新国标 '+(GBCN[t.ua_type]||('分类'+t.ua_type))):'未广播机型名';
 const lnk=esc(t.mac)+' · '+t.rssi+' dBm · '+t.msg_count+' 帧 · '+ageTxt(t.age_ms);
 let h=`<div class="dh"><span class="id" title="${esc(t.uas_id)}">${esc(t.uas_id||'(无 UAS ID)')}</span>`
@@ -1289,30 +1323,31 @@ b.onclick=function(ev){ev.stopPropagation();navGo(b.getAttribute('data-prov'));}
 const c=q('navpick_c');if(c)c.onclick=navClose;
 })();
 let gbase=[0,0],gpick=null;
-function dotIcon(c){return L.divIcon({className:'',
-html:'<div style="width:14px;height:14px;border-radius:50%;background:'+c+
-';border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.4)"></div>',
-iconSize:[14,14],iconAnchor:[7,7]});}
-function drawCircle(){if(!map)return;if(circle){map.removeLayer(circle);circle=null;}
+function dotIcon(c){const u='data:image/svg+xml;charset=utf-8,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2214%22 height=%2214%22%3E%3Ccircle cx=%227%22 cy=%227%22 r=%226%22 fill=%22'+c+'%22 stroke=%22%23fff%22 stroke-width=%222%22/%3E%3C/svg%3E';
+return new AMap.Icon({size:new AMap.Size(14,14),image:u,imageSize:new AMap.Size(14,14)});}
+function drawCircle(){if(!map)return;if(circle){map.remove(circle);circle=null;}
 const r=(parseFloat(fld('patrol_radius_lat').value)||0)*111320;
-if(r>0&&dMarker){circle=L.circle(dMarker.getLatLng(),{radius:r,color:'#0a7d43',
-weight:1,fillOpacity:.05}).addTo(map);}}
+if(r>0&&dMarker){const p=dMarker.getPosition();
+circle=new AMap.Circle({center:[p.lng,p.lat],radius:r,strokeColor:'#0a7d43',
+strokeWeight:1,fillColor:'#0a7d43',fillOpacity:.05,map:map});}}
 function initMap(){
 if(ginit){syncMarkers();return;}
 ginit=true;const o=opLL(),d=baseLL();
-if(typeof L!=='undefined'&&!window._mapfail){
-map=L.map('map').setView(o,15);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-{maxZoom:19,attribution:'&copy; OpenStreetMap'}).addTo(map);
-opMarker=L.marker(o,{draggable:true,icon:dotIcon('#c0392b')}).addTo(map);
-dMarker=L.marker(d,{draggable:true,icon:dotIcon('#0a7d43')}).addTo(map);
-opMarker.on('dragend',function(e){const p=opMarker.getLatLng();
-applyPick('op',p.lat,p.lng);});
-dMarker.on('dragend',function(e){const p=dMarker.getLatLng();
-applyPick('drone',p.lat,p.lng);});
-map.on('click',function(e){applyPick(ptarget(),e.latlng.lat,e.latlng.lng);});
-live=L.circleMarker(d,{radius:6,color:'#1565c0',fillColor:'#1565c0',
-fillOpacity:.9}).addTo(map);
+if(typeof AMap!=='undefined'&&AMap.Map&&!window._mapfail){
+map=new AMap.Map('map',{zoom:15,center:apos(o[0],o[1])});
+opMarker=new AMap.Marker({position:apos(o[0],o[1]),draggable:true,
+icon:dotIcon('#c0392b'),map:map});
+dMarker=new AMap.Marker({position:apos(d[0],d[1]),draggable:true,
+icon:dotIcon('#0a7d43'),map:map});
+opMarker.on('dragend',function(){const p=opMarker.getPosition();
+const w=cridG2W(p.lat,p.lng);applyPick('op',w[0],w[1]);});
+dMarker.on('dragend',function(){const p=dMarker.getPosition();
+const w=cridG2W(p.lat,p.lng);applyPick('drone',w[0],w[1]);});
+map.on('click',function(e){const w=cridG2W(e.lnglat.lat,e.lnglat.lng);
+applyPick(ptarget(),w[0],w[1]);});
+live=new AMap.CircleMarker({center:apos(d[0],d[1]),radius:6,
+strokeColor:'#1565c0',strokeWeight:1,fillColor:'#1565c0',
+fillOpacity:.9,map:map});
 drawCircle();}
 else{document.getElementById('map').style.display='none';
 document.getElementById('gridbox').style.display='block';
@@ -1356,14 +1391,15 @@ if(Math.abs(dla)>0.005||Math.abs(dlo)>0.005){trailPts=[];}
 else if(Math.abs(dla)>1e-7||Math.abs(dlo)>1e-7)trailPts.push([la,lo]);}
 else{trailPts.push([la,lo]);}
 if(trailPts.length>240)trailPts.shift();
-if(map){if(!trailLine)trailLine=L.polyline(trailPts,
-{color:'#1565c0',weight:2,opacity:.6}).addTo(map);
-else trailLine.setLatLngs(trailPts);}}
+if(map){const path=trailPts.map(function(p){return apos(p[0],p[1]);});
+if(!trailLine)trailLine=new AMap.Polyline({path:path,strokeColor:'#1565c0',
+strokeWeight:2,strokeOpacity:.6,map:map});
+else trailLine.setPath(path);}}
 async function poll(){if(otaBusy)return;try{const r=await fetch('/api/status');const j=await r.json();
 const t='实时广播位置: '+j.latitude.toFixed(6)+', '+j.longitude.toFixed(6)+
 '  高度 '+j.altitude_msl.toFixed(1)+'m  航向 '+j.heading.toFixed(0)+'°';
 document.getElementById('liveinfo').textContent=t;
-if(live){live.setLatLng([j.latitude,j.longitude]);}
+if(live){live.setCenter(apos(j.latitude,j.longitude));}
 trailPush(j.latitude,j.longitude);
 tStat(!!j.tsync,j.tnow);tLast=j.tsync?1:0;}
 catch(e){}
@@ -1395,7 +1431,7 @@ if(want)logRefresh();});}
 let lgPath=[],lgPages=[],lgMatched=0,lgLoading=false;
 let lgOpen='';
 let lgHasMap=false;
-const LG_PER=30,LG_MAXP=10;
+const LG_PER=30;
 function fmtKB(n){n=Number(n)||0;if(n>=1048576)return (n/1048576).toFixed(2)+' MB';
 return (n/1024).toFixed(0)+' KB';}
 function pad2(x){return String(x).padStart(2,'0');}
@@ -1454,7 +1490,7 @@ const p=q('lgpage');if(p)p.innerHTML='';
 lgMarkSel();}
 function lgRev(a){return (a||[]).slice().reverse();}
 function lgPageCount(){
-let n=Math.ceil(lgMatched/LG_PER);if(n<1)n=1;if(n>LG_MAXP)n=LG_MAXP;return n;}
+let n=Math.ceil(lgMatched/LG_PER);if(n<1)n=1;return n;}
 function lgAllLoaded(){
 const n=lgPageCount();
 for(let p=0;p<n;p++){if(!lgPages[p])return false;}return true;}
@@ -1534,7 +1570,6 @@ h+='<button type="button" data-pg="'+i+'"'+(i===lgPage?' class="on"':'')+'>'+(i+
 h+='<button type="button" data-pg="'+(lgPage+1)+'"'+(lgPage>=pages-1?' disabled':'')
 +'>下一页</button>';
 h+='<span class="info">第 '+(lgPage+1)+' / '+pages+' 页 · 每页 '+LG_PER+' 条 · 共 '+mine+' 条'
-+(mine>LG_PER*LG_MAXP?('（只保留最近 '+(LG_PER*LG_MAXP)+' 条，更早的请导出 CSV）'):'')
 +'</span>';
 box.innerHTML=h;
 Array.prototype.forEach.call(box.querySelectorAll('button[data-pg]'),function(b){

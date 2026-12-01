@@ -16,6 +16,7 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <!-- 应用内检查更新后直接拉起系统安装器 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
@@ -25,10 +26,16 @@
 
     <application
         android:allowBackup="false"
+        android:usesCleartextTraffic="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.CRID">
+
+        <!-- 高德 Android 地图 SDK Key（包名 com.crid.app，SHA1 见 README） -->
+        <meta-data
+            android:name="com.amap.api.v2.apikey"
+            android:value="ad1b862ad441798804fc66ab4934b61d" />
 
         <activity
             android:name=".ui.MainActivity"

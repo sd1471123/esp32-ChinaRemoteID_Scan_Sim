@@ -37,39 +37,43 @@ global.document = {
 };
 global.window = {};
 
-// ---- Leaflet 桩：记录所有图层操作 ----
-const layers = { added: [], removed: [], fit: 0, setView: 0, invalidate: 0, opened: 0 };
-function mkLayer(ll, o) {
+// ---- 高德 AMap 桩：记录所有图层操作 ----
+const layers = { added: [], removed: [], fit: 0, setView: 0, invalidate: 0, opened: 0, lastPopup: '' };
+function mkLayer(o) {
+  const center = (o && o.center) || [0, 0];
   return {
-    _ll: ll, _o: o, _popup: null,
-    addTo() { layers.added.push(this); return this; },
-    setLatLng(v) { this._ll = v; return this; },
-    getLatLng() { return this._ll; },
-    setLatLngs(v) { this._lls = v; return this; },
-    setStyle() { return this; },
-    setPopupContent(h) { this._popup = h; return this; },
-    bindPopup(h) { this._popup = h; return this; },
-    openPopup() { layers.opened++; return this; },
-    on() { return this; },
-    setView(v) { this._ll = v; layers.setView++; return this; },
-    fitBounds() { layers.fit++; return this; },
-    invalidateSize() { layers.invalidate++; return this; },
+    _o: o || {}, _center: center, _path: (o && o.path) || [],
+    setCenter(v) { this._center = v; return this; },
+    getCenter() { return { lat: this._center[1], lng: this._center[0] }; },
+    setPath(v) { this._path = v; return this; },
+    setOptions(v) { Object.assign(this._o, v || {}); return this; },
+    on(ev, fn) { (this._on || (this._on = {}))[ev] = fn; return this; },
+    setBounds() { layers.fit++; return this; },
+    setZoomAndCenter() { layers.setView++; return this; },
     getZoom() { return 13; },
-    removeLayer(x) { if (x) layers.removed.push(x); return this; },
+    getBounds() { return { contains() { return true; } }; },
+    panTo() { return this; },
+    resize() { layers.invalidate++; return this; },
+    remove(x) { layers.removed.push(x || this); return this; },
+    destroy() { return this; },
   };
 }
-global.L = {
-  map(id) { layers.mapId = id; return mkLayer([22.5, 114.05]); },
-  tileLayer() { return mkLayer(); },
-  circleMarker(ll, o) { return mkLayer(ll, o); },
-  circle(ll, o) { return mkLayer(ll, o); },
-  polyline(ll, o) { return mkLayer(ll, o); },
-  divIcon(o) { return { _icon: o }; },
-  latLngBounds(pts) { return { pad() { return pts; } }; },
+global.AMap = {
+  Map: function (id, o) { layers.mapId = id; return mkLayer({ center: o && o.center }); },
+  CircleMarker: function (o) { const l = mkLayer(o); layers.added.push(l); return l; },
+  Circle: function (o) { const l = mkLayer(o); layers.added.push(l); return l; },
+  Polyline: function (o) { const l = mkLayer(o); layers.added.push(l); return l; },
+  InfoWindow: function (o) {
+    this._content = o && o.content;
+    this.setContent = function (h) { this._content = h; };
+    this.open = function () { layers.opened++; layers.lastPopup = this._content || ''; };
+  },
+  Pixel: function (x, y) { return { x: x, y: y }; },
+  Bounds: function () { this.contains = function () { return true; }; },
 };
 
-// 浏览器里 Leaflet 挂在 window 上，桩环境对齐
-global.window.L = global.L;
+// 浏览器里高德挂在 window 上，桩环境对齐
+global.window.AMap = global.AMap;
 
 // ---- 加载模块 ----
 new Function(src)();
@@ -96,7 +100,8 @@ M.update(T);
 const markers = layers.added.filter(l => l._o && l._o.radius);
 A('drone+pilot mk: ' + (markers.length === 3 ? 'OK' : 'FAIL ' + markers.length) + ' (2 无人机 + 1 飞手)');
 A('fitBounds call : ' + (layers.fit + layers.setView > 0 ? 'OK' : 'FAIL'));
-A('popup has id   : ' + (((markers[0]._popup || '').includes('U1')) ? 'OK' : 'FAIL'));
+markers[0]._on && markers[0]._on.click && markers[0]._on.click();
+A('popup has id   : ' + ((layers.lastPopup.includes('U1')) ? 'OK' : 'FAIL'));
 
 // ---- 同一 mac 再次更新：不应重复建点 ----
 const before = layers.added.length;
@@ -105,8 +110,8 @@ A('no duplicate  : ' + (layers.added.length === before ? 'OK' : 'FAIL'));
 
 // ---- 飞行航迹：位置变化后建 trail 线，之后更新只生长不重建 ----
 let polyCreated = 0;
-const origPoly = global.L.polyline;
-global.L.polyline = function (ll, o) { polyCreated++; return origPoly(ll, o); };
+const origPoly = global.AMap.Polyline;
+global.AMap.Polyline = function (o) { polyCreated++; return origPoly(o); };
 T[0].latitude = 22.5401;
 M.update(T);
 A('trail created : ' + (polyCreated === 1 ? 'OK' : 'FAIL ' + polyCreated) + ' (移动一次后应建 1 条航迹线)');
@@ -139,8 +144,8 @@ const rmBefore = layers.removed.length;
 M.update([]);
 A('empty clear   : ' + (layers.removed.length > rmBefore ? 'OK' : 'FAIL'));
 
-// ---- 无 Leaflet（热点离线）：应切到离线网格，而不是直接放弃 ----
-delete global.window.L;
+// ---- 无高德（热点离线）：应切到离线网格，而不是直接放弃 ----
+delete global.window.AMap;
 delete global.window.RXMAP;
 drawn.arcs = 0; drawn.texts = [];
 new Function(src)();

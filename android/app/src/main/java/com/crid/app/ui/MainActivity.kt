@@ -8,6 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.lifecycle.lifecycleScope
+import com.amap.api.maps.MapsInitializer
 import com.crid.app.ui.theme.CridTheme
 
 class MainActivity : ComponentActivity() {
@@ -19,6 +20,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 高德 SDK 10.x 要求在调用任何地图接口前完成隐私合规声明，否则底图会被拦截（errorCode 555570）
+        MapsInitializer.updatePrivacyShow(this, true, true)
+        MapsInitializer.updatePrivacyAgree(this, true)
         requestBlePermissions()
         setContent {
             CridTheme {

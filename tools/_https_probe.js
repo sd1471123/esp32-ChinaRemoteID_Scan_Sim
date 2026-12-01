@@ -44,14 +44,24 @@ const dom = new JSDOM(html, {
     window._msgs = [];
     window.addEventListener('error', (e) => window._pageErrors.push(e.message));
     const mk = (o) => Object.assign({
-      addTo(){return this;}, setLatLng(){return this;}, getLatLng(){return {lat:0,lng:0};},
-      setStyle(){}, setLatLngs(){}, removeLayer(){}, bindPopup(){return this;},
-      openPopup(){}, on(){return this;}, setView(){return this;}, fitBounds(){return this;},
-      getZoom(){return 13;}, remove(){}, invalidateSize(){},
+      setLatLng(){return this;}, getLatLng(){return {lat:0,lng:0};},
+      setCenter(){return this;}, getCenter(){return {lat:0,lng:0};},
+      setStyle(){}, setLatLngs(){}, setPath(){}, setOptions(){}, removeLayer(){},
+      on(){return this;}, setView(){return this;}, setBounds(){return this;},
+      setZoomAndCenter(){return this;}, getZoom(){return 13;}, fitBounds(){return this;},
+      getBounds(){return {contains(){return true;}};}, panTo(){return this;},
+      resize(){return this;}, remove(){}, destroy(){},
     }, o || {});
-    window.L = { map(){return mk({});}, tileLayer(){return mk();}, circleMarker(){return mk();},
-      marker(){return mk();}, polyline(){return mk();}, circle(){return mk();},
-      latLngBounds(){return {pad(){return {};}};}, divIcon(){return {};} };
+    window.AMap = {
+      Map: function(){return mk({});}, Marker: function(){return mk({});},
+      CircleMarker: function(){return mk({});}, Circle: function(){return mk({});},
+      Polyline: function(){return mk({});},
+      InfoWindow: function(o){this._content=o&&o.content;
+        this.setContent=function(h){this._content=h;}; this.open=function(){};},
+      Icon: function(o){return o||{};}, Size: function(w,h){return {w:w,h:h};},
+      Pixel: function(x,y){return {x:x,y:y};},
+      Bounds: function(){this.contains=function(){return true;};},
+    };
   },
 });
 

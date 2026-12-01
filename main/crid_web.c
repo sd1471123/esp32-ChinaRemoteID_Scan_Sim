@@ -37,15 +37,15 @@ extern void crid_app_apply_mode(void);
 
 // ================================================================
 // 内置网页（全部使用单引号，避免 C 字符串转义）
-// 地图双模式：手机有蜂窝数据时加载 Leaflet+OSM 在线地图选点；
-// CDN 不可达时自动降级为内置离线网格拾取器（以当前基准点为中心）。
+// 地图双模式：手机有蜂窝数据时加载高德 Web JS API 在线地图选点；
+// 高德脚本/瓦片取不到时自动降级为内置离线网格拾取器（以当前基准点为中心）。
 // ================================================================
 static const char PAGE_HTML[] =
 "<!DOCTYPE html><html lang='zh'><head><meta charset='utf-8'>"
 "<meta name='viewport' content='width=device-width,initial-scale=1'>"
 "<title>ESP32-ChinaRemoteID_Scan_Sim</title>"
-"<link rel='stylesheet' href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'/>"
-"<script src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js' onerror='window._mapfail=1'></script>"
+"<script>window._AMapSecurityConfig={securityJsCode:'21d17ffedc2a17c8c0f6336715436edd'};</script>"
+"<script src='https://webapi.amap.com/maps?v=2.0&key=64d13c14239ff32198b4a902f7fd3722' onerror='window._mapfail=1'></script>"
 "<style>"
 "*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}"
 "body{font-family:-apple-system,'Segoe UI',Roboto,'PingFang SC','Microsoft YaHei',sans-serif;"
@@ -273,7 +273,7 @@ static const char PAGE_HTML[] =
 "@media(min-width:560px){.kv{grid-template-columns:repeat(6,1fr)}"
 ".kv .wide{grid-column:span 6}}"
 // ---- 接收地图 ----
-// z-index:0 让 .mapbox 自成层叠上下文：Leaflet 内部图层的 z-index 高达 200-800，
+// z-index:0 让 .mapbox 自成层叠上下文：地图 SDK 内部图层 z-index 可能高达数百，
 // 若不隔离就会盖住页面上的 fixed 弹层（导航选择层曾因此被地图压住）
 ".mapbox{position:relative;z-index:0;height:340px;border:1px solid #e5e7eb;border-radius:12px;"
 "overflow:hidden;margin:10px 0 4px;background:#e8edf2}"
@@ -308,7 +308,7 @@ static const char PAGE_HTML[] =
 "letter-spacing:0}"
 ".lghd .tog:after{content:'\\25BE';margin-left:4px;font-size:9px}"
 ".lghd.open .tog:after{content:'\\25B4'}"
-// 记录开关：默认关闭，用户拨一次就存进 NVS，授时不再自动打开它
+// 记录开关：默认开启，用户拨一次就存进 NVS，授时不再自动改它
 ".lgsw{margin-left:auto;flex:none;font-family:inherit;font-size:11.5px;font-weight:600;"
 "color:#9a6b00;background:#fff8e6;border:1px solid #f0d8a0;border-radius:12px;"
 "padding:2px 9px;cursor:pointer;letter-spacing:0}"
@@ -705,10 +705,10 @@ static const char PAGE_HTML[] =
 "单目标约 90 小时，五个目标同时约 18 小时；写满后自动覆盖最旧的记录，不需要手动清理。"
 "<br>一条记录就是一次位置快照：时间、MAC、UAS ID 前 14 位、经纬度、大地高度、相对高度、"
 "水平/垂直速度、航向、机型、运行状态、协议、信号强度。<b>不保存原始报文</b>。"
-"<br>网页<b>每页 30 条、最多翻 10 页</b>（共最近 300 条）：再往前的记录不占设备内存去翻页，"
+"<br>网页<b>每页 30 条、页数不封顶</b>，可以一直翻到最早的记录（分区写满后新记录自动覆盖最旧的）；"
 "点「导出 CSV」把该目标<b>全部</b>记录下载下来用电脑看。"
-"<br>点目标行的「<b>看轨迹</b>」打开航线回放：打开后网页会把<b>这 10 页依次取回、合并成一条完整航线</b>"
-"（最多 300 条，合并时底部会显示进度），地图上画出整条连线、起点（绿）、终点（红）与当前点（白圈）；"
+"<br>点目标行的「<b>看轨迹</b>」打开航线回放：打开后网页会把<b>各页依次取回、合并成一条完整航线</b>"
+"（合并时底部会显示进度），地图上画出整条连线、起点（绿）、终点（红）与当前点（白圈）；"
 "「播放」按时间顺序走完全部记录，回放到哪一页上方的表格就自动翻到哪一页并高亮该行，速度可选 1x/2x/4x。"
 "地图瓦片需要手机联网，没有网络时自动换成内置的比例网格（仍有轨迹形状与比例尺）。"
 "<br>设备没有 RTC，<b>时间以手机为准</b>：打开本页时会把手机时间同步给设备，"
@@ -771,6 +771,30 @@ static const char PAGE_HTML[] =
 "修改 SSID / 信道 / 广播间隔保存后需重新连接热点。配置已持久化，断电不丢失。</p>"
 "</div>"
 "<script>"
+// ---- 坐标转换：设备配置 / RID 报文 / 日志一律 WGS-84，高德底图显示前转 GCJ-02 ----
+// 地图点击选点得到的是 GCJ-02，写回输入框前必须转回 WGS-84，不能让纠偏值污染广播参数
+"const PI=3.1415926535897932384626,A=6378245.0,EE=0.00669342162296594323;"
+"function outCN(la,lo){return !(lo>73.66&&lo<135.05&&la>3.86&&la<53.55);}"
+"function tLat(x,y){let r=-100+2*x+3*y+0.2*y*y+0.1*x*y+0.2*Math.sqrt(Math.abs(x));"
+"r+=(20*Math.sin(6*x*PI)+20*Math.sin(2*x*PI))*2/3;"
+"r+=(20*Math.sin(y*PI)+40*Math.sin(y/3*PI))*2/3;"
+"r+=(160*Math.sin(y/12*PI)+320*Math.sin(y*PI/30))*2/3;return r;}"
+"function tLon(x,y){let r=300+x+2*y+0.1*x*x+0.1*x*y+0.1*Math.sqrt(Math.abs(x));"
+"r+=(20*Math.sin(6*x*PI)+20*Math.sin(2*x*PI))*2/3;"
+"r+=(20*Math.sin(x*PI)+40*Math.sin(x/3*PI))*2/3;"
+"r+=(150*Math.sin(x/12*PI)+300*Math.sin(x/30*PI))*2/3;return r;}"
+"function cridW2G(la,lo){if(outCN(la,lo))return [la,lo];"
+"let dLat=tLat(lo-105,la-35),dLon=tLon(lo-105,la-35);"
+"let rad=la/180*PI,magic=Math.sin(rad);magic=1-EE*magic*magic;"
+"let sq=Math.sqrt(magic);"
+"dLat=dLat*180/(A*(1-EE)/(magic*sq)*PI);"
+"dLon=dLon*180/(A/sq*Math.cos(rad)*PI);"
+"return [la+dLat,lo+dLon];}"
+"function cridG2W(la,lo){if(outCN(la,lo))return [la,lo];"
+"let wla=la,wlo=lo;"
+"for(let i=0;i<3;i++){const g=cridW2G(wla,wlo);wla+=la-g[0];wlo+=lo-g[1];}"
+"return [wla,wlo];}"
+"function apos(la,lo){const g=cridW2G(la,lo);return [g[1],g[0]];}" // 高德坐标顺序：[经度,纬度]
 // 地图变量前置声明：save()/drawCircle() 等函数引用这些变量，
 // 若声明留在脚本后段，一旦前段任何顶层语句抛错，变量将停留在
 // 暂时性死区（部分 WebView 会报 circle 未定义），提前声明杜绝此类问题
@@ -797,9 +821,9 @@ static const char PAGE_HTML[] =
 "function ptarget(){const r=document.querySelector('input[name=pt]:checked');"
 "return r?r.value:'op';}"
 "function syncMarkers(){const d=baseLL(),o=opLL();"
-"if(opMarker)opMarker.setLatLng(o);"
-"if(dMarker)dMarker.setLatLng(d);"
-"if(map&&opMarker)map.panTo(o);"
+"if(opMarker)opMarker.setPosition(apos(o[0],o[1]));"
+"if(dMarker)dMarker.setPosition(apos(d[0],d[1]));"
+"if(map&&opMarker)map.panTo(apos(o[0],o[1]));"
 // 地图函数在部分手机浏览器恢复休眠标签页后可能丢失（V8 上下文部分丢弃），
 // 调用点全部加 typeof 防护：地图失效只降级，绝不阻塞参数编辑
 "if(typeof drawCircle==='function')drawCircle();"
@@ -1485,33 +1509,34 @@ static const char PAGE_HTML[] =
 "b.onclick=function(ev){ev.stopPropagation();navGo(b.getAttribute('data-prov'));};});"
 "const c=q('navpick_c');if(c)c.onclick=navClose;"
 "})();"
-// ---- 在线地图（Leaflet）与离线网格双模式 ----
+// ---- 在线地图（高德）与离线网格双模式 ----
 // map/opMarker/circle 等变量已在脚本开头统一声明
 "let gbase=[0,0],gpick=null;"
-"function dotIcon(c){return L.divIcon({className:'',"
-"html:'<div style=\"width:14px;height:14px;border-radius:50%;background:'+c+"
-"';border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.4)\"></div>',"
-"iconSize:[14,14],iconAnchor:[7,7]});}"
-"function drawCircle(){if(!map)return;if(circle){map.removeLayer(circle);circle=null;}"
+"function dotIcon(c){const u='data:image/svg+xml;charset=utf-8,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2214%22 height=%2214%22%3E%3Ccircle cx=%227%22 cy=%227%22 r=%226%22 fill=%22'+c+'%22 stroke=%22%23fff%22 stroke-width=%222%22/%3E%3C/svg%3E';"
+"return new AMap.Icon({size:new AMap.Size(14,14),image:u,imageSize:new AMap.Size(14,14)});}"
+"function drawCircle(){if(!map)return;if(circle){map.remove(circle);circle=null;}"
 "const r=(parseFloat(fld('patrol_radius_lat').value)||0)*111320;"
-"if(r>0&&dMarker){circle=L.circle(dMarker.getLatLng(),{radius:r,color:'#0a7d43',"
-"weight:1,fillOpacity:.05}).addTo(map);}}"
+"if(r>0&&dMarker){const p=dMarker.getPosition();"
+"circle=new AMap.Circle({center:[p.lng,p.lat],radius:r,strokeColor:'#0a7d43',"
+"strokeWeight:1,fillColor:'#0a7d43',fillOpacity:.05,map:map});}}"
 "function initMap(){"
 "if(ginit){syncMarkers();return;}"
 "ginit=true;const o=opLL(),d=baseLL();"
-"if(typeof L!=='undefined'&&!window._mapfail){"
-"map=L.map('map').setView(o,15);"                     // 地图默认以飞手位置为中心
-"L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',"
-"{maxZoom:19,attribution:'&copy; OpenStreetMap'}).addTo(map);"
-"opMarker=L.marker(o,{draggable:true,icon:dotIcon('#c0392b')}).addTo(map);"
-"dMarker=L.marker(d,{draggable:true,icon:dotIcon('#0a7d43')}).addTo(map);"
-"opMarker.on('dragend',function(e){const p=opMarker.getLatLng();"
-"applyPick('op',p.lat,p.lng);});"
-"dMarker.on('dragend',function(e){const p=dMarker.getLatLng();"
-"applyPick('drone',p.lat,p.lng);});"
-"map.on('click',function(e){applyPick(ptarget(),e.latlng.lat,e.latlng.lng);});"
-"live=L.circleMarker(d,{radius:6,color:'#1565c0',fillColor:'#1565c0',"
-"fillOpacity:.9}).addTo(map);"
+"if(typeof AMap!=='undefined'&&AMap.Map&&!window._mapfail){"
+"map=new AMap.Map('map',{zoom:15,center:apos(o[0],o[1])});"  // 默认以飞手位置为中心
+"opMarker=new AMap.Marker({position:apos(o[0],o[1]),draggable:true,"
+"icon:dotIcon('#c0392b'),map:map});"
+"dMarker=new AMap.Marker({position:apos(d[0],d[1]),draggable:true,"
+"icon:dotIcon('#0a7d43'),map:map});"
+"opMarker.on('dragend',function(){const p=opMarker.getPosition();"
+"const w=cridG2W(p.lat,p.lng);applyPick('op',w[0],w[1]);});"
+"dMarker.on('dragend',function(){const p=dMarker.getPosition();"
+"const w=cridG2W(p.lat,p.lng);applyPick('drone',w[0],w[1]);});"
+"map.on('click',function(e){const w=cridG2W(e.lnglat.lat,e.lnglat.lng);"
+"applyPick(ptarget(),w[0],w[1]);});"
+"live=new AMap.CircleMarker({center:apos(d[0],d[1]),radius:6,"
+"strokeColor:'#1565c0',strokeWeight:1,fillColor:'#1565c0',"
+"fillOpacity:.9,map:map});"
 "drawCircle();}"
 "else{document.getElementById('map').style.display='none';"
 "document.getElementById('gridbox').style.display='block';"
@@ -1558,15 +1583,16 @@ static const char PAGE_HTML[] =
 "else if(Math.abs(dla)>1e-7||Math.abs(dlo)>1e-7)trailPts.push([la,lo]);}"
 "else{trailPts.push([la,lo]);}"
 "if(trailPts.length>240)trailPts.shift();"   // 保留最近 240 点（约 8 分钟巡游）
-"if(map){if(!trailLine)trailLine=L.polyline(trailPts,"
-"{color:'#1565c0',weight:2,opacity:.6}).addTo(map);"
-"else trailLine.setLatLngs(trailPts);}}"
+"if(map){const path=trailPts.map(function(p){return apos(p[0],p[1]);});"
+"if(!trailLine)trailLine=new AMap.Polyline({path:path,strokeColor:'#1565c0',"
+"strokeWeight:2,strokeOpacity:.6,map:map});"
+"else trailLine.setPath(path);}}"
 // ---- 实时广播位置轮询 ----
 "async function poll(){if(otaBusy)return;try{const r=await fetch('/api/status');const j=await r.json();"
 "const t='实时广播位置: '+j.latitude.toFixed(6)+', '+j.longitude.toFixed(6)+"
 "'  高度 '+j.altitude_msl.toFixed(1)+'m  航向 '+j.heading.toFixed(0)+'°';"
 "document.getElementById('liveinfo').textContent=t;"
-"if(live){live.setLatLng([j.latitude,j.longitude]);}"
+"if(live){live.setCenter(apos(j.latitude,j.longitude));}"
 "trailPush(j.latitude,j.longitude);"
 "tStat(!!j.tsync,j.tnow);tLast=j.tsync?1:0;}"
 "catch(e){}"
@@ -1590,9 +1616,9 @@ static const char PAGE_HTML[] =
 "if(Date.now()-sT>600000){syncTime();return;}"
 "if(tLast===0)syncTime();}"
 // ---- 历史轨迹：统计、目标列表、分页轨迹点、航线回放、导出与清空 ----
-// 分页固定 30 条一页、最多 10 页（最近 300 条可在线翻），更早的走 CSV
+// 分页每页 30 条，页数按 matched 现算、不封顶，可一直翻到最早一条
 "let lgMac='',lgPage=0,lgPts=[],lgPlay=-1,lgTimer=null,lgRate=1;"
-// 记录开关：默认关闭，状态由设备保存（NVS），页面每次打开都从 /api/log/info 回填。
+// 记录开关：默认开启，状态由设备保存（NVS），页面每次打开都从 /api/log/info 回填。
 // 授时不再自动打开记录——开关完全由用户手动决定，避免「以为没开却在写」或反之。
 "let lgOn=false;"
 "function lgSw(on){lgOn=!!on;var b=document.getElementById('lgsw');if(!b)return;"
@@ -1605,7 +1631,7 @@ static const char PAGE_HTML[] =
 "function logToggle(){const want=!lgOn;lgEnable(want).then(function(ok){if(!ok){lgSw(lgOn);"
 "msg('记录开关失败',false);return;}msg(want?'轨迹记录已开启（已保存）':'轨迹记录已关闭（已保存）',true);"
 "if(want)logRefresh();});}"
-// 回放要的是整个 300 条航线，不是当前页那 30 条：
+// 回放要的是整条航线，不是当前页那 30 条：
 // lgPages[p] 缓存第 p 页（已翻成旧->新），lgPath 是各页按时间拼成的完整航线
 "let lgPath=[],lgPages=[],lgMatched=0,lgLoading=false;"
 "let lgOpen='';"
@@ -1765,7 +1791,7 @@ static const char PAGE_HTML[] =
 // 已经补齐的页直接用缓存，不再打一次设备
 "if(lgPages[v]){lgPts=lgPages[v];lgRender();lgPager();lgNow();lgRowMark();}"
 "else lgFetch();};});}"
-// ---- 航线回放：沿 lgPath（全部页合并，最多 300 条）走 ----
+// ---- 航线回放：沿 lgPath（全部页合并）走 ----
 "function lgStop(){if(lgTimer){clearInterval(lgTimer);lgTimer=null;}"
 "const b=q('lgpp');if(b)b.textContent='播放';}"
 "function lgPlayToggle(){"
@@ -1806,8 +1832,8 @@ static const char PAGE_HTML[] =
 "const cur=(lgPlay>=0&&lgPath[lgPlay]&&lgPath[lgPlay].pg===lgPage)?lgPath[lgPlay].ri:-1;"
 "Array.prototype.forEach.call(box.querySelectorAll('.lgpt[data-i]'),function(r){"
 "r.className='lgpt'+(Number(r.getAttribute('data-i'))===cur?' cur':'');});}"
-// 地图交给独立模块 /rxmap.js（页内不放一行 Leaflet 代码）：能画就用地图，
-// 画不了（模块没加载、热点没网取不到 Leaflet）就退回下面的 canvas 折线图
+// 地图交给独立模块 /rxmap.js（页内不放一行地图 SDK 代码）：能画就用地图，
+// 画不了（模块没加载、热点没网取不到高德脚本/瓦片）就退回下面的 canvas 折线图
 "function lgMapTry(){"
 "if(!lgPath.length)return false;"
 "if(!(window.RXMAP&&typeof RXMAP.replay==='function'))return false;"
@@ -2693,7 +2719,7 @@ static esp_err_t handler_log_points(httpd_req_t *req) {
     char qs[128];
     char mac_s[24] = { 0 };
     uint32_t limit = LOG_POINTS_MAX;
-    // 分页偏移：网页每页 30 条，最多翻 10 页，所以实际最大 270；上限留点余量
+    // 分页偏移：页数不封顶，offset 直接来自客户端（每页 30 条）
     uint32_t offset = 0;
 
     uint8_t mac[6] = { 0 };

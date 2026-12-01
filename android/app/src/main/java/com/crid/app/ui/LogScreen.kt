@@ -68,14 +68,13 @@ import com.crid.app.ui.theme.CridGreen
 import com.crid.app.ui.theme.CridGrey
 import com.crid.app.ui.theme.CridRed
 import kotlinx.coroutines.delay
-import org.osmdroid.config.Configuration
-import org.osmdroid.tileprovider.tilesource.TileSourceFactory
-import org.osmdroid.util.BoundingBox
-import org.osmdroid.util.GeoPoint
-import org.osmdroid.views.CustomZoomButtonsController
-import org.osmdroid.views.MapView
-import org.osmdroid.views.overlay.Marker
-import org.osmdroid.views.overlay.Polyline
+import com.amap.api.maps.CameraUpdateFactory
+import com.amap.api.maps.model.LatLngBounds
+import com.amap.api.maps.MapView
+import com.amap.api.maps.model.LatLng
+import com.amap.api.maps.model.Marker
+import com.amap.api.maps.model.MarkerOptions
+import com.amap.api.maps.model.PolylineOptions
 import kotlin.math.ceil
 import kotlin.math.min
 
@@ -518,15 +517,9 @@ private fun LogDetail(vm: AppViewModel, target: LogTarget, onBack: () -> Unit) {
 private fun HistoryMap(points: List<LogPoint>, currentIdx: Int, modifier: Modifier) {
     val context = LocalContext.current
     val mapView = remember {
-        Configuration.getInstance().userAgentValue = context.packageName
-        Configuration.getInstance()
-            .load(context, context.getSharedPreferences("osmdroid", Context.MODE_PRIVATE))
         MapView(context).apply {
-            setTileSource(TileSourceFactory.MAPNIK)
-            setMultiTouchControls(true)
-            setTilesScaledToDpi(true)
-            zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
-            controller.setZoom(15.0)
+            onCreate(null)
+            map.uiSettings.isZoomControlsEnabled = false
         }
     }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -539,9 +532,12 @@ private fun HistoryMap(points: List<LogPoint>, currentIdx: Int, modifier: Modifi
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            mapView.onResume()
+        }
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            mapView.onDetach()
+            mapView.onDestroy()
         }
     }
 
@@ -550,40 +546,37 @@ private fun HistoryMap(points: List<LogPoint>, currentIdx: Int, modifier: Modifi
     AndroidView(factory = { mapView }, modifier = modifier)
 
     LaunchedEffect(points) {
-        mapView.overlays.clear()
+        val map = mapView.map
+        map.clear()
         val geo = points.filter { it.lat != 0.0 || it.lon != 0.0 }
-            .map { GeoPoint(it.lat, it.lon) }
+            .map { MapCoord.amap(it.lat, it.lon) }
         if (geo.isEmpty()) return@LaunchedEffect
-        val line = Polyline().apply {
-            setPoints(geo)
-            outlinePaint.color = 0xFF1565C0.toInt()
-            outlinePaint.strokeWidth = 4f
-        }
-        mapView.overlays.add(line)
-        currentMarker = Marker(mapView).apply {
-            position = geo.last()
-            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-            icon = markerIcon(context, com.crid.app.R.drawable.ic_marker_drone)
-        }
-        mapView.overlays.add(currentMarker)
-        mapView.overlays.add(
-            Marker(mapView).apply {
-                position = geo.first()
-                title = "起点"
-                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                icon = markerIcon(context, com.crid.app.R.drawable.ic_marker_operator)
-            }
+        map.addPolyline(
+            PolylineOptions()
+                .addAll(geo)
+                .color(0xFF1565C0.toInt())
+                .width(8f)
         )
-        val box = BoundingBox.fromGeoPoints(geo)
-        runCatching { mapView.zoomToBoundingBox(box, false, 60) }
-        mapView.invalidate()
+        currentMarker = map.addMarker(
+            MarkerOptions()
+                .position(geo.last())
+                .icon(markerIcon(context, com.crid.app.R.drawable.ic_marker_drone))
+        )
+        map.addMarker(
+            MarkerOptions()
+                .position(geo.first())
+                .title("起点")
+                .icon(markerIcon(context, com.crid.app.R.drawable.ic_marker_operator))
+        )
+        val builder = LatLngBounds.Builder()
+        geo.forEach { builder.include(it) }
+        runCatching { map.moveCamera(CameraUpdateFactory.newLatLngBounds(builder.build(), 60)) }
     }
 
     LaunchedEffect(currentIdx, points) {
         val p = points.getOrNull(currentIdx) ?: return@LaunchedEffect
-        currentMarker?.position = GeoPoint(p.lat, p.lon)
+        currentMarker?.position = MapCoord.amap(p.lat, p.lon)
         currentMarker?.title = fmtPointTime(p)
-        mapView.invalidate()
     }
 }
 

@@ -1,7 +1,8 @@
 package com.crid.app.ui
 
 import android.content.Context
-import android.graphics.drawable.Drawable
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,27 +33,35 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.amap.api.maps.CameraUpdateFactory
+import com.amap.api.maps.model.LatLngBounds
+import com.amap.api.maps.MapView
+import com.amap.api.maps.model.BitmapDescriptor
+import com.amap.api.maps.model.BitmapDescriptorFactory
+import com.amap.api.maps.model.LatLng
+import com.amap.api.maps.model.MarkerOptions
 import com.crid.app.R
 import com.crid.app.data.Track
 import com.crid.app.data.UiState
 import com.crid.app.ui.theme.CridGreen
 import com.crid.app.ui.theme.CridGrey
 import com.crid.app.ui.theme.CridOrange
-import org.osmdroid.config.Configuration
-import org.osmdroid.tileprovider.tilesource.TileSourceFactory
-import org.osmdroid.util.BoundingBox
-import org.osmdroid.util.GeoPoint
-import org.osmdroid.views.CustomZoomButtonsController
-import org.osmdroid.views.MapView
-import org.osmdroid.views.overlay.Marker
 
 @Composable
 fun MapScreen(state: UiState) {
     val tracks = state.rx?.tracks.orEmpty()
+    val selfLat = state.selfLat
+    val selfLon = state.selfLon
     var fitTick by remember { mutableIntStateOf(0) }
 
     Box(Modifier.fillMaxSize()) {
-        LiveMap(tracks = tracks, fitTick = fitTick, modifier = Modifier.fillMaxSize())
+        LiveMap(
+            tracks = tracks,
+            fitTick = fitTick,
+            selfLat = selfLat,
+            selfLon = selfLon,
+            modifier = Modifier.fillMaxSize(),
+        )
 
         Button(
             onClick = { fitTick++ },
@@ -80,7 +89,8 @@ fun MapScreen(state: UiState) {
         Column(
             Modifier
                 .align(Alignment.BottomEnd)
-                .padding(10.dp)
+                // 抬高到图例上方，避免「在线 0/0 / 未连接设备」盖住底部图例
+                .padding(start = 10.dp, top = 10.dp, end = 10.dp, bottom = 52.dp)
                 .background(Color(0xF2FFFFFF), RoundedCornerShape(8.dp))
                 .padding(horizontal = 8.dp, vertical = 5.dp),
             horizontalAlignment = Alignment.End,
@@ -106,19 +116,19 @@ private fun LegendDot(color: Color, label: String) {
 }
 
 @Composable
-private fun LiveMap(tracks: List<Track>, fitTick: Int, modifier: Modifier) {
+private fun LiveMap(
+    tracks: List<Track>,
+    fitTick: Int,
+    selfLat: Double?,
+    selfLon: Double?,
+    modifier: Modifier,
+) {
     val context = LocalContext.current
     val mapView = remember {
-        Configuration.getInstance().userAgentValue = context.packageName
-        Configuration.getInstance()
-            .load(context, context.getSharedPreferences("osmdroid", Context.MODE_PRIVATE))
         MapView(context).apply {
-            setTileSource(TileSourceFactory.MAPNIK)
-            setMultiTouchControls(true)
-            setTilesScaledToDpi(true)
-            zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
-            controller.setZoom(15.0)
-            controller.setCenter(GeoPoint(34.0, 108.0))
+            onCreate(null)
+            map.uiSettings.isZoomControlsEnabled = false
+            map.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(34.0, 108.0), 15f))
         }
     }
 
@@ -132,57 +142,81 @@ private fun LiveMap(tracks: List<Track>, fitTick: Int, modifier: Modifier) {
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
+        // 进入地图页时 Activity 往往已是 RESUMED，Observer 收不到这次 ON_RESUME，
+        // 必须补一次，否则高德底图瓦片不会开始加载
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            mapView.onResume()
+        }
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            mapView.onDetach()
+            mapView.onDestroy()
         }
     }
 
     AndroidView(factory = { mapView }, modifier = modifier)
 
     var lastCount by remember { mutableIntStateOf(-1) }
-    LaunchedEffect(tracks, fitTick) {
-        mapView.overlays.removeAll { it is Marker }
-        val pts = mutableListOf<GeoPoint>()
+    LaunchedEffect(tracks, fitTick, selfLat, selfLon) {
+        val map = mapView.map
+        map.clear()
+        val pts = mutableListOf<LatLng>()
         tracks.forEach { t ->
             if (t.hasPosition) {
-                val p = GeoPoint(t.latitude, t.longitude)
+                val p = MapCoord.amap(t.latitude, t.longitude)
                 pts.add(p)
-                mapView.overlays.add(
-                    Marker(mapView).apply {
-                        position = p
-                        title = t.displayName
-                        snippet = "${protocolName(t.protocol)} · ${t.rssi} dBm"
-                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                        icon = markerIcon(context, R.drawable.ic_marker_drone)
-                    }
+                map.addMarker(
+                    MarkerOptions()
+                        .position(p)
+                        .title(t.displayName)
+                        .snippet("${protocolName(t.protocol)} · ${t.rssi} dBm")
+                        .icon(markerIcon(context, R.drawable.ic_marker_drone))
                 )
             }
             if (t.has_op_loc && (t.op_latitude != 0.0 || t.op_longitude != 0.0)) {
-                val p = GeoPoint(t.op_latitude, t.op_longitude)
+                val p = MapCoord.amap(t.op_latitude, t.op_longitude)
                 pts.add(p)
-                mapView.overlays.add(
-                    Marker(mapView).apply {
-                        position = p
-                        title = "飞手 " + t.displayName
-                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                        icon = markerIcon(context, R.drawable.ic_marker_operator)
-                    }
+                map.addMarker(
+                    MarkerOptions()
+                        .position(p)
+                        .title("飞手 " + t.displayName)
+                        .icon(markerIcon(context, R.drawable.ic_marker_operator))
                 )
             }
         }
+        // 手机自身位置：蓝色标记，坐标同样只在显示层转 GCJ-02
+        val selfPos = if (selfLat != null && selfLon != null && (selfLat != 0.0 || selfLon != 0.0)) {
+            MapCoord.amap(selfLat, selfLon)
+        } else {
+            null
+        }
+        if (selfPos != null) {
+            map.addMarker(
+                MarkerOptions()
+                    .position(selfPos)
+                    .title("我的位置")
+                    .snippet("手机 GPS（WGS-84，显示时转 GCJ-02）")
+                    .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_AZURE))
+            )
+        }
         if (pts.isNotEmpty() && (fitTick > 0 || lastCount <= 0)) {
-            val box = BoundingBox.fromGeoPoints(pts)
-            runCatching { mapView.zoomToBoundingBox(box, true, 90) }
+            val builder = LatLngBounds.Builder()
+            pts.forEach { builder.include(it) }
+            runCatching { map.moveCamera(CameraUpdateFactory.newLatLngBounds(builder.build(), 90)) }
+        } else if (pts.isEmpty() && selfPos != null) {
+            // 没有无人机信号时默认落在自己的位置
+            map.moveCamera(CameraUpdateFactory.newLatLngZoom(selfPos, 15f))
         }
         lastCount = pts.size
-        mapView.invalidate()
     }
 }
 
-internal fun markerIcon(context: Context, res: Int): Drawable? {
-    val d = ContextCompat.getDrawable(context, res) ?: return null
-    val s = (26 * context.resources.displayMetrics.density).toInt()
-    d.setBounds(0, 0, s, s)
-    return d
+internal fun markerIcon(context: Context, res: Int): BitmapDescriptor {
+    val drawable = ContextCompat.getDrawable(context, res)
+        ?: return BitmapDescriptorFactory.defaultMarker()
+    val size = (26f * context.resources.displayMetrics.density).toInt().coerceAtLeast(1)
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    drawable.setBounds(0, 0, size, size)
+    drawable.draw(canvas)
+    return BitmapDescriptorFactory.fromBitmap(bitmap)
 }

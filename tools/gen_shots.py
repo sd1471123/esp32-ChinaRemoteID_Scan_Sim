@@ -4,7 +4,7 @@
 mock /api/config、/api/status、/api/rx、/api/time，再用 Edge headless 截图。
 这样页面里的 fetch、轮询、卡片渲染、地图都走真实代码路径，不是 P 图。
 
-需要联网加载 Leaflet CDN 与 OSM 瓦片（走本地代理，见 PROXY）。
+需要联网加载高德 JS API 与瓦片（走本地代理，见 PROXY）。
 用法：
     python tools/gen_shots.py            # 两张都重制
     python tools/gen_shots.py tx         # 只重制发射模式
@@ -343,7 +343,7 @@ def _edge_base(profile, width, height, use_proxy=True):
         '--user-data-dir=' + profile,
         '--window-size=%d,%d' % (width, height),
     ]
-    # 接收页要拉 Leaflet CDN 与 OSM 瓦片，走代理时个别请求会长时间挂住，
+    # 接收页要拉高德 JS 与瓦片，走代理时个别请求会长时间挂住，
     # --dump-dom 迟迟不返回（表现就是「高度探测超时」）。重试时干脆不带代理：
     # 瓦片拉不到会退回内置离线网格，高度照样量得准。
     if use_proxy and PROXY:
@@ -411,7 +411,7 @@ def shoot(port, mode, out_name, height=None, width=1160, query=''):
         print('    页面高度 = %d px' % height)
     print('>>> %s -> %s  (%dx%d)' % (mode, out, width, height))
     # 三轮，与高度探测同一套退路：走代理 → 直连 → 直连且屏蔽外网。
-    # 航线回放要等 Leaflet 与瓦片，走代理时个别请求会挂住，--screenshot 迟迟不退出；
+    # 航线回放要等高德 JS 与瓦片，走代理时个别请求会挂住，--screenshot 迟迟不退出；
     # 后两轮拉不到瓦片会退回内置离线网格，图照样能出。
     for use_proxy, budget, tmo, extra in ((True, 25000, 180, []),
                                           (False, 12000, 150, []),

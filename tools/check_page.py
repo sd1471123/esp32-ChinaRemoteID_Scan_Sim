@@ -2,11 +2,12 @@
 
 产出 tools/_page.html、tools/_page.js 供 jsdom_test.js / rx_render_test.js 使用。
 """
-import io, os, re, subprocess
+import io, os, re, subprocess, shutil
 
-SRC = r"E:/esp32-crid-1.1.0/main/crid_web.c"
-OUT_DIR = r"E:/esp32-crid-1.1.0/tools"
-NODE = r"C:/Users/pc1/.workbuddy/binaries/node/versions/22.22.2-6/node.exe"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SRC = os.path.join(ROOT, "main", "crid_web.c")
+OUT_DIR = os.path.join(ROOT, "tools")
+NODE = shutil.which("node") or r"C:/Users/pc1/.workbuddy/binaries/node/versions/22.22.2-6/node.exe"
 
 src = io.open(SRC, encoding="utf-8").read()
 
@@ -51,16 +52,16 @@ io.open(os.path.join(OUT_DIR, "_page.html"), "w", encoding="utf-8", newline="\n"
 print("html len", len(html))
 
 # 提取内联 script 并做语法检查
-m = re.search(r'<script>(.*)</script>', html, re.S)
-if not m:
+blocks = re.findall(r'<script>(.*?)</script>', html, re.S)
+js = max(blocks, key=len) if blocks else ""
+if not js:
     raise SystemExit("未找到内联 script")
-js = m.group(1)
 io.open(os.path.join(OUT_DIR, "_page.js"), "w", encoding="utf-8", newline="\n").write(js)
 r = subprocess.run([NODE, "--check", os.path.join(OUT_DIR, "_page.js")], capture_output=True, text=True)
 print("JS check:", r.returncode, r.stderr[-400:])
 
 # 接收端地图脚本：语法 + 隔离性校验（绝不能触碰发射端地图符号）
-RXJS = r"E:/esp32-crid-1.1.0/main/rxmap_page.js"
+RXJS = os.path.join(ROOT, "main", "rxmap_page.js")
 rx_src = io.open(RXJS, encoding="utf-8").read()
 r_rx = subprocess.run([NODE, "--check", RXJS], capture_output=True, text=True)
 print("rxmap JS check:", r_rx.returncode, r_rx.stderr[-400:])
@@ -83,10 +84,11 @@ print("div balance:", depth, "(0=ok), total div tags", len(tags))
 # 关键标记：接收端已无地图、卡片与飞手位置保留
 checks = {
     "html 闭合 </html>": "</html>" in html,
-    "script 标签配对": html.count("<script") == html.count("</script>") == 2,
+    "script 标签配对": html.count("<script") == html.count("</script>") == 3,
     "接收端地图容器在": "rxmapbox" in html and "id='rxmap'" in html,
     "地图为独立资源": "/rxmap.js?v=1" in html,
-    "接收端地图逻辑不内联": "L.map('rxmap')" not in html and "initRxMap" not in html
+    "接收端地图逻辑不内联": "AM.Map('rxmap')" not in html and "L.map('rxmap')" not in html
+                          and "initRxMap" not in html
                           and "updateRxMap" not in html and "rxFocus" not in html,
     # 页面里对地图模块的调用必须限定在这几个钩子上（含航线回放三个）
     "页面仅通过 RXMAP 钩子调用": all(
@@ -100,7 +102,11 @@ checks = {
                 and "中国 Remote ID 收发一体固件" in html,
     "接收端无自检代码": "selfCheck" not in html and "__probe" not in html,
     "无 /app.js 与 /api/pageinfo": "/app.js" not in html and "/api/pageinfo" not in html,
-    "Leaflet CDN 已恢复": "unpkg.com/leaflet@1.9.4/dist/leaflet.js" in html,
+    "高德 JS API 已加载": ("webapi.amap.com/maps?v=2.0" in html
+                       and "_AMapSecurityConfig" in html
+                       and "unpkg.com/leaflet" not in html),
+    "坐标转换层存在": all(t in html for t in ("cridW2G", "cridG2W", "apos"))
+                    and all(t in rx_src for t in ("function w2g", "function g2w", "function ampos")),
     "卡片渲染保留": "function rxCard(" in html,
     "飞手位置保留": "飞手位置 (遥控站)" in html,
     "轮询保留": "async function pollRx()" in html,
@@ -208,16 +214,15 @@ checks = {
                         for i in ('info', 'points', 'export', 'clear')),
     "轨迹:轮询刷新": "setInterval(logRefresh,8000)" in html,
     "轨迹:未对时降级为上面计时": ("上电 '" in html and "fmtT(" in html),
-    # 分页：30 条一页、最多 10 页，更早的只能导出 CSV
-    "轨迹:每页30条最多10页": ("const LG_PER=30,LG_MAXP=10;" in html),
+    # 分页：30 条一页，按 matched 算总页数，不封顶
+    "轨迹:每页30条不封顶": ("const LG_PER=30;" in html and "LG_MAXP" not in html),
     "轨迹:分页带偏移": ("'&offset='+(lgPage*LG_PER)" in html),
-    "轨迹:页码按钮": ("data-pg=" in html and "上一页" in html and "下一页" in html
-                  and "更早的请导出 CSV" in html),
+    "轨迹:页码按钮": ("data-pg=" in html and "上一页" in html and "下一页" in html),
     # 航线回放：地图走独立模块 RXMAP.replay，页内只留 canvas 兜底
     "轨迹:回放控制": all(("id='%s'" % i) in html for i in ('lgpp', 'lgrs', 'lgnow', 'lgrate')),
     "轨迹:地图与canvas兜底": ("id='lgmap'" in html and "id='lgcv'" in html
                           and "RXMAP.replay(" in html and "function lgCanvas(){" in html),
-    # 回放用的是 10 页合并后的完整航线（最多 300 条），不是当前页那 30 条
+    # 回放用的是所有页合并后的完整航线，不是当前页那 30 条
     "轨迹:回放合并全部页": ("lgRebuildPath" in html and "lgAllLoaded" in html
                         and "lgPages[lgPage]=lgRev" in html),
     "轨迹:后台补齐剩余页": ("async function lgFill(){" in html
@@ -225,7 +230,8 @@ checks = {
     "轨迹:地图喂完整航线": "RXMAP.replay('lgmap',lgPath)" in html,
     "轨迹:回放跨页自动翻页": ("p.pg!==lgPage&&lgPages[p.pg]" in html
                         and "lgPath[lgPlay].ri" in html),
-    "轨迹:说明写出合并300条": "合并成一条完整航线" in html and "最多 300 条" in html,
+    "轨迹:说明写出合并全部页": ("合并成一条完整航线" in html
+                           and "页数不封顶" in html),
     "轨迹:说明折叠": "<summary>说明：记录了什么、能存多久、时间为什么不对</summary>" in html,
     "轨迹:说明写出降采样与容量": ("最快 5 秒一条" in html and "6.5 万条" in html),
     # 记录开关：固件上电默认关闭，页面授时成功后才自动打开
@@ -259,7 +265,7 @@ checks = {
     "授时:蓝牙模式开记录走GET": "/api/log/enable?on=" in html,
     "轨迹:开关接口": "/api/log/enable" in html and "body:JSON.stringify({on:on?1:0})" in html,
     "轨迹:开关回填设备状态": "if(j.en!==undefined)lgSw(j.en);" in html,
-    "轨迹:说明写出默认关闭": "记录默认关闭" in html,
+    "轨迹:说明写出默认开启": "记录默认开启" in html,
     # 蓝牙取数：https + Web Bluetooth，连上后 /api 全走 BLE，Wi-Fi 可以腾出来
     "蓝牙:连接按钮": ("id='blebtn'" in html and "onclick='bleGo()'" in html
                   and "id='bleoff'" in html),
@@ -300,10 +306,9 @@ checks = {
                        ("消费级", "穿越机", "行业级", "植保", "物流", "其他厂商")),
     "机型:写出官方来源": "FAA UAS Declaration of Compliance" in html,
     "机型:写出核对入口": "uasdoc.faa.gov" in html and "Serial Numbers" in html,
-    "机型:未登记型号不提供预设": "未登记型号不提供预设" in html,
-    "机型:不含编造前缀": not any(p in html for p in (
-        "18179000", "18179001", "1758X000", "1587A000", "1778S000",
-        "1567A000", "1688W000", "1701A000", "SDR21V1", "SR47PCV", "PF723000")),
+    "机型:未登记型号作为测试预设": "未登记型号作为测试预设" in html,
+    "机型:测试预设带 -?- 标记": ("MDL_BAD" in html and "'-?-'" in html
+                             and "发射报文里的机型名称不带该标记" in html),
     "机型:短前缀也补足 20 位": "Math.max(20-p.length,0)" in html,
     "机型:Mini 3 Pro 用官方号段": "'1581F6L5'" in html and "'1581F4XF'" not in html,
     "机型:模板语法正确": "['1581F6Q8','Matrice 3TD']" in html

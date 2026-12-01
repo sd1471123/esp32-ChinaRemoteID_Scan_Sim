@@ -4,7 +4,7 @@ const { JSDOM } = require(process.env.JSDOM_PATH || 'jsdom');
 
 const html = fs.readFileSync(__dirname + '/_page.html', 'utf8');
 
-// 去掉外链资源（leaflet css/js 由桩替代），只保留内联 script
+// 去掉外链资源（高德 JS 由桩替代），只保留内联 script
 const patched = html
   .replace(/<link[^>]*>/g, '')
   .replace(/<script src=[^>]*><\/script>/g, '');
@@ -110,20 +110,33 @@ const dom = new JSDOM(patched, {
       };
       return self;
     };
-    // Leaflet 桩
+    // 高德 AMap 桩（外链脚本已剥离，这里提供最小构造器）
     const mk = (o) => Object.assign({
       addTo(){ return this; }, setLatLng(){ return this; }, getLatLng(){ return {lat:0,lng:0}; },
-      setStyle(){}, setLatLngs(){}, removeLayer(){}, bindPopup(){ return this; },
-      openPopup(){}, on(){ return this; }, setView(){ return this; },
-      fitBounds(){ return this; }, getZoom(){ return 13; }, remove(){},
+      setCenter(){ return this; }, getCenter(){ return {lat:0,lng:0}; },
+      setStyle(){}, setLatLngs(){}, setPath(){}, setOptions(){}, removeLayer(){},
+      bindPopup(){ return this; }, openPopup(){}, on(){ return this; },
+      setView(){ return this; }, setBounds(){ return this; },
+      setZoomAndCenter(){ return this; }, getZoom(){ return 13; },
+      getBounds(){ return { contains(){ return true; } }; },
+      panTo(){ return this; }, resize(){ return this; }, remove(){}, destroy(){},
+      fitBounds(){ return this; },
     }, o || {});
-    window.L = {
-      map(){ return mk({}); },
-      tileLayer(){ return mk(); },
-      circleMarker(){ return mk(); }, marker(){ return mk(); },
-      polyline(){ return mk(); }, circle(){ return mk(); },
-      latLngBounds(){ return { pad(){ return {}; } }; },
-      divIcon(){ return {}; },
+    window.AMap = {
+      Map: function () { return mk({}); },
+      Marker: function () { return mk({}); },
+      CircleMarker: function () { return mk({}); },
+      Circle: function () { return mk({}); },
+      Polyline: function () { return mk({}); },
+      InfoWindow: function (o) {
+        this._content = o && o.content;
+        this.setContent = function (h) { this._content = h; };
+        this.open = function () {};
+      },
+      Icon: function (o) { return o || {}; },
+      Size: function (w, h) { return { w: w, h: h }; },
+      Pixel: function (x, y) { return { x: x, y: y }; },
+      Bounds: function () { this.contains = function () { return true; }; },
     };
     window._pageErrors = [];
     window.addEventListener('error', e => window._pageErrors.push(e.message));
