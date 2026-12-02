@@ -49,6 +49,10 @@ android {
             storePassword = "android"
             keyAlias = "androiddebugkey"
             keyPassword = "android"
+            // 同时写 v1(JAR) 与 v2 签名：只带 v2 时，部分 APK 检查工具
+            // 会误报「未签名」；Android 7+ 实际用 v2，v1 用于兼容旧工具。
+            enableV1Signing = true
+            enableV2Signing = true
         }
     }
 

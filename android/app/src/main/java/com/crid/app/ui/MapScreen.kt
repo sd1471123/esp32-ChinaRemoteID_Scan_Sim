@@ -22,6 +22,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -170,7 +171,10 @@ private fun LiveMap(
 
     AndroidView(factory = { mapView }, modifier = modifier)
 
-    var lastCount by remember { mutableIntStateOf(-1) }
+    // 自动全览与自身定位都只做一次：轮询每秒刷新目标列表，
+    // 若每次都 moveCamera，用户拖动后的视角会被拉回。
+    var autoFitDone by remember { mutableStateOf(false) }
+    var selfCentered by remember { mutableStateOf(false) }
     LaunchedEffect(tracks, fitTick, selfLat, selfLon) {
         val map = mapView.map
         map.clear()
@@ -215,17 +219,27 @@ private fun LiveMap(
                     .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_AZURE))
             )
         }
-        if (pts.isNotEmpty() && (fitTick > 0 || lastCount <= 0)) {
+        if (fitTick > 0) {
+            // 用户点「全览」：无论当前有没有位置点都立即消费标志，
+            // 避免目标晚到或数据短暂为空时下一帧又被拉回视角
+            if (pts.isNotEmpty()) {
+                val builder = LatLngBounds.Builder()
+                pts.forEach { builder.include(it) }
+                runCatching { map.moveCamera(CameraUpdateFactory.newLatLngBounds(builder.build(), 90)) }
+            }
+            autoFitDone = true
+            onFitConsumed()
+        } else if (pts.isNotEmpty() && !autoFitDone) {
+            // 首次收到带位置的目标时自动全览一次，之后不再自动移动视角
             val builder = LatLngBounds.Builder()
             pts.forEach { builder.include(it) }
             runCatching { map.moveCamera(CameraUpdateFactory.newLatLngBounds(builder.build(), 90)) }
-            // 全览只生效一次：消费后清零，否则每次轮询都会把用户拖动的视角拉回来
-            if (fitTick > 0) onFitConsumed()
-        } else if (pts.isEmpty() && selfPos != null) {
-            // 没有无人机信号时默认落在自己的位置
+            autoFitDone = true
+        } else if (pts.isEmpty() && selfPos != null && !selfCentered) {
+            // 没有目标时只回到手机位置一次；之后允许自由拖动
             map.moveCamera(CameraUpdateFactory.newLatLngZoom(selfPos, 15f))
+            selfCentered = true
         }
-        lastCount = pts.size
     }
 }
 
