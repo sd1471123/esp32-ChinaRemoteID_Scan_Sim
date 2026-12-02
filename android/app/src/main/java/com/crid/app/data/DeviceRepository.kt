@@ -268,11 +268,12 @@ class DeviceRepository(context: Context) {
     }
 
     suspend fun loadOtaInfo(): OtaInfo? = try {
-        val info = http.otaInfo()
+        val raw = fetchJson("/api/ota/info", "\"ver\"") ?: throw IOException("回包异常")
+        val info = json.decodeFromString<OtaInfo>(raw)
         _state.update { it.copy(otaInfo = info) }
         info
     } catch (e: Exception) {
-        message("读取固件信息失败（需连接设备热点）: ${e.message}")
+        message("读取固件信息失败: ${e.message}")
         null
     }
 

@@ -147,9 +147,9 @@ private fun LogList(vm: AppViewModel, state: UiState, onOpen: (LogTarget) -> Uni
                         StatChip(kbText(info.used), "占用", CridDark, Modifier.weight(1f))
                         StatChip(info.targets.size.toString(), "目标数", CridDark, Modifier.weight(1f))
                     }
-                    if (info.capacity > 0) {
+                    if (info.total > 0) {
                         LinearProgressIndicator(
-                            progress = { (info.used.toFloat() / info.capacity).coerceIn(0f, 1f) },
+                            progress = { (info.used.toFloat() / info.total).coerceIn(0f, 1f) },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = 8.dp),

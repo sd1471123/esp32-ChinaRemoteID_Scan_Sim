@@ -269,18 +269,20 @@ fun ConfigScreen(vm: AppViewModel, state: UiState) {
                     )
                 }
 
-                Text(
-                    "RID 标准",
-                    fontSize = 11.sp,
-                    color = CridGrey,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(top = 10.dp),
-                )
-                SegRow(
-                    options = listOf(0 to "GB42590 (旧)", 1 to "GB46750 (新)"),
-                    selected = i("rid_standard"),
-                    onChange = { set("rid_standard", it.toString()) },
-                )
+                if (mode == 0) {
+                    Text(
+                        "RID 标准",
+                        fontSize = 11.sp,
+                        color = CridGrey,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(top = 10.dp),
+                    )
+                    SegRow(
+                        options = listOf(0 to "GB42590 (旧)", 1 to "GB46750 (新)"),
+                        selected = i("rid_standard"),
+                        onChange = { set("rid_standard", it.toString()) },
+                    )
+                }
 
                 if (mode == 0) {
                     Row(

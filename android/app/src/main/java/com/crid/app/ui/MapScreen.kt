@@ -7,9 +7,10 @@ import android.graphics.Paint
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -56,7 +57,8 @@ fun MapScreen(state: UiState) {
     val selfLon = state.selfLon
     var fitTick by remember { mutableIntStateOf(0) }
 
-    Box(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val compact = maxWidth < 400.dp
         LiveMap(
             tracks = tracks,
             fitTick = fitTick,
@@ -77,30 +79,39 @@ fun MapScreen(state: UiState) {
         Row(
             modifier = Modifier
                 .align(Alignment.BottomStart)
+                .fillMaxWidth()
                 .padding(10.dp)
                 .background(Color(0xF2FFFFFF), RoundedCornerShape(8.dp))
                 .padding(horizontal = 8.dp, vertical = 5.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text("无人机：", fontSize = 10.sp, color = CridGrey)
-            LegendDot(protocolColor(4), "GB46750")
-            LegendDot(protocolColor(3), "GB42590")
-            LegendDot(protocolColor(0), "ASTM")
-            LegendDot(CridOrange, "飞手")
-        }
-
-        Column(
-            Modifier
-                .align(Alignment.BottomEnd)
-                // 抬高到图例上方，避免「在线 0/0 / 未连接设备」盖住底部图例
-                .padding(start = 10.dp, top = 10.dp, end = 10.dp, bottom = 52.dp)
-                .background(Color(0xF2FFFFFF), RoundedCornerShape(8.dp))
-                .padding(horizontal = 8.dp, vertical = 5.dp),
-            horizontalAlignment = Alignment.End,
-        ) {
-            Text("在线 ${tracks.count { it.active }} / ${tracks.size}", fontSize = 11.sp, color = CridGrey)
-            if (state.channel == "none") {
-                Text("未连接设备", fontSize = 11.sp, color = Color(0xFFC0392B))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                LegendDot(protocolColor(4), "GB46750")
+                LegendDot(protocolColor(3), "GB42590")
+                LegendDot(protocolColor(0), "ASTM")
+                LegendDot(CridOrange, "飞手")
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    if (compact) "${tracks.count { it.active }}/${tracks.size}"
+                    else "在线 ${tracks.count { it.active }} / ${tracks.size}",
+                    fontSize = 10.sp,
+                    color = CridGrey,
+                )
+                if (state.channel == "none") {
+                    Text(
+                        if (compact) "未连接" else "未连接设备",
+                        fontSize = 10.sp,
+                        color = Color(0xFFC0392B),
+                    )
+                }
             }
         }
     }
