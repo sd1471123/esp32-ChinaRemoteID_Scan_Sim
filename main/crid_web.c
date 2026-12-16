@@ -10,6 +10,7 @@
 #include "esp_https_server.h"
 #include "crid_gb46750.h"
 #include "crid_time.h"
+#include "crid_rtc.h"
 #include "crid_ota.h"
 #include "crid_log.h"
 #include "page_gz.h"
@@ -1981,11 +1982,11 @@ static const char PAGE_HTML[] =
 "if(j.ok){if(lgMac===mac)logClose();logRefresh();msg('已删除该目标的历史记录',true);}"
 "else{msg('删除失败: '+(j.error||'未知错误'),false);}"
 "}catch(e){msg('删除失败: '+e,false);}}"
-"async function syncTime(){sT=Date.now();tNext=sT+20000;var bad='请求失败';var j=null;"
+"async function syncTime(){sT=Date.now();var sTz=-new Date().getTimezoneOffset();tNext=sT+20000;var bad='请求失败';var j=null;"
 "try{var r;"
-"if(bleOn){r=await fetch('/api/time?ms='+sT);j=await r.json();}"
+"if(bleOn){r=await fetch('/api/time?ms='+sT+'&tz='+sTz);j=await r.json();}"
 "else{r=await fetch('/api/time',{method:'POST',"
-"headers:{'Content-Type':'application/json'},body:JSON.stringify({epoch_ms:sT})});j=await r.json();}"
+"headers:{'Content-Type':'application/json'},body:JSON.stringify({epoch_ms:sT,tz:sTz})});j=await r.json();}"
 "}catch(e){bad=(e&&e.message)||'请求失败';j=null;}"
 "if(j&&j.ok){tTries=0;tNext=0;tLast=1;tIsRtc=0;tStat(true,j.now);"
 "if(!tDone){tDone=true;msg('设备时间已校准：'+tClock(j.now)+'，轨迹按真实时间写入',true);}"
@@ -3033,6 +3034,7 @@ static esp_err_t handler_status(httpd_req_t *req) {
     cJSON_AddNumberToObject(j, "rtc", crid_time_rtc_present() ? 1 : 0);
     cJSON_AddNumberToObject(j, "rtcok", crid_time_rtc_valid() ? 1 : 0);
     cJSON_AddNumberToObject(j, "tsrc", (int)crid_time_source());
+    cJSON_AddNumberToObject(j, "tz", crid_rtc_tz_offset_min());   // 显示用本地时区偏移（分钟，东区为正）
 
     const char *s = cJSON_PrintUnformatted(j);
     httpd_resp_set_type(req, "application/json");
@@ -3098,10 +3100,12 @@ static esp_err_t handler_favicon(httpd_req_t *req) {
 // crid_time 会拒绝 2023~2100 之外的时间（手机时间设错、刚开机取到 1970），
 // 那种情况下报文其实还是「未知」，页面必须知道，否则会误以为已校准、
 // 开着记录写一堆时间错误的轨迹，而且界面上一片安静，根本看不出问题。
-static void time_reply(httpd_req_t *req, uint64_t asked_ms) {
+static void time_reply(httpd_req_t *req, uint64_t asked_ms, bool has_tz, int tz_min) {
     // 必须拿返回值判断：值被拒时设备会保留上一次校准，此时
     // crid_time_epoch_ms() 仍然非 0，光看它会把「这次授时失败」报成成功。
     bool accepted = crid_time_set_epoch_ms(asked_ms);
+    // 手机时区偏移一并保存，供后续带屏固件/客户端使用；未上报或非法值时保持原设置。
+    if (has_tz) crid_rtc_tz_set_offset_min(tz_min);
 
     uint64_t now = crid_time_epoch_ms();
     char out[80];
@@ -3129,14 +3133,24 @@ static esp_err_t handler_time(httpd_req_t *req) {
 
     cJSON *j = cJSON_Parse(buf);
     uint64_t ms = 0;
+    bool has_tz = false;
+    int tz_min = 0;
     if (j != NULL) {
         cJSON *it = cJSON_GetObjectItem(j, "epoch_ms");
         if (cJSON_IsNumber(it) && it->valuedouble > 0) {
             ms = (uint64_t)it->valuedouble;
         }
+        cJSON *tz = cJSON_GetObjectItem(j, "tz");
+        if (cJSON_IsNumber(tz)) {
+            double v = tz->valuedouble;
+            if (v >= RTC_TZ_MIN_OFFSET && v <= RTC_TZ_MAX_OFFSET) {
+                has_tz = true;
+                tz_min = (int)v;
+            }
+        }
         cJSON_Delete(j);
     }
-    time_reply(req, ms);   // 0 = 清除校准；GB42590 / GB46750 共用同一基准
+    time_reply(req, ms, has_tz, tz_min);   // 0 = 清除校准；GB42590 / GB46750 共用同一基准
     return ESP_OK;
 }
 
@@ -3144,13 +3158,24 @@ static esp_err_t handler_time(httpd_req_t *req) {
 // 但授时又必须走得通：手机关掉设备热点、只用蓝牙取数时，设备没有任何
 // 其他时间来源，轨迹会全部写成「未知」。
 static esp_err_t handler_time_get(httpd_req_t *req) {
-    char qs[48], v[28];
+    char qs[64], v[28];
     uint64_t ms = 0;
-    if (httpd_req_get_url_query_str(req, qs, sizeof(qs)) == ESP_OK &&
-        httpd_query_key_value(qs, "ms", v, sizeof(v)) == ESP_OK) {
-        ms = strtoull(v, NULL, 10);
+    bool has_tz = false;
+    int tz_min = 0;
+    if (httpd_req_get_url_query_str(req, qs, sizeof(qs)) == ESP_OK) {
+        if (httpd_query_key_value(qs, "ms", v, sizeof(v)) == ESP_OK) {
+            ms = strtoull(v, NULL, 10);
+        }
+        if (httpd_query_key_value(qs, "tz", v, sizeof(v)) == ESP_OK) {
+            char *end = NULL;
+            long tz = strtol(v, &end, 10);
+            if (end != v && tz >= RTC_TZ_MIN_OFFSET && tz <= RTC_TZ_MAX_OFFSET) {
+                has_tz = true;
+                tz_min = (int)tz;
+            }
+        }
     }
-    time_reply(req, ms);
+    time_reply(req, ms, has_tz, tz_min);
     return ESP_OK;
 }
 

@@ -20,6 +20,7 @@
 #include "crid_rtc.h"
 
 #include "driver/i2c_master.h"
+#include "nvs.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -384,4 +385,48 @@ bool crid_rtc_write_epoch_ms(uint64_t epoch_ms) {
 
     s_state = CRID_RTC_STATE_OK;
     return true;
+}
+
+/* ---------------- 显示时区偏移（网页授时时上报，存 NVS） ---------------- */
+
+#define RTC_TZ_NVS_NAMESPACE "crid"
+#define RTC_TZ_NVS_KEY       "tzoff"
+
+static int s_tz_offset_min;
+static bool s_tz_loaded;
+
+static int tz_load(void) {
+    if (s_tz_loaded) return s_tz_offset_min;
+    s_tz_loaded = true;
+    s_tz_offset_min = RTC_DISPLAY_TZ_OFFSET_MIN;
+    nvs_handle_t h;
+    if (nvs_open(RTC_TZ_NVS_NAMESPACE, NVS_READONLY, &h) == ESP_OK) {
+        int32_t v = 0;
+        if (nvs_get_i32(h, RTC_TZ_NVS_KEY, &v) == ESP_OK &&
+            v >= RTC_TZ_MIN_OFFSET && v <= RTC_TZ_MAX_OFFSET) {
+            s_tz_offset_min = (int)v;
+        }
+        nvs_close(h);
+    }
+    return s_tz_offset_min;
+}
+
+int crid_rtc_tz_offset_min(void) {
+    return tz_load();
+}
+
+void crid_rtc_tz_set_offset_min(int minutes) {
+    if (minutes < RTC_TZ_MIN_OFFSET || minutes > RTC_TZ_MAX_OFFSET) return;
+    if (minutes == tz_load()) return;
+    s_tz_offset_min = minutes;
+    s_tz_loaded = true;
+
+    nvs_handle_t h;
+    if (nvs_open(RTC_TZ_NVS_NAMESPACE, NVS_READWRITE, &h) == ESP_OK) {
+        if (nvs_set_i32(h, RTC_TZ_NVS_KEY, (int32_t)minutes) == ESP_OK) nvs_commit(h);
+        nvs_close(h);
+    }
+    const int abs_m = minutes < 0 ? -minutes : minutes;
+    ESP_LOGI(TAG, "显示时区偏移已更新: UTC%c%d:%02d（%d 分钟），已存 NVS",
+             minutes < 0 ? '-' : '+', abs_m / 60, abs_m % 60, minutes);
 }

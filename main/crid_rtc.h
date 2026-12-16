@@ -73,6 +73,18 @@ bool crid_rtc_read_epoch_ms(uint64_t *out_epoch_ms);
  */
 bool crid_rtc_write_epoch_ms(uint64_t epoch_ms);
 
+/* 显示用本地时区偏移（分钟）：东区为正、西区为负；默认北京时间 UTC+8。
+ * 网页/手机授时时会上报手机时区偏移并保存到 NVS（crid/tzoff）。 */
+#define RTC_DISPLAY_TZ_OFFSET_MIN 480
+#define RTC_TZ_MIN_OFFSET (-720)   /* UTC-12:00 */
+#define RTC_TZ_MAX_OFFSET 840      /* UTC+14:00 */
+
+/** @brief 当前显示用本地时区相对 UTC 的分钟偏移；未保存过时返回默认 480 */
+int crid_rtc_tz_offset_min(void);
+
+/** @brief 设置并保存显示时区偏移到 NVS（只接受 -720..840，非法值忽略） */
+void crid_rtc_tz_set_offset_min(int minutes);
+
 #ifdef __cplusplus
 }
 #endif
