@@ -5,6 +5,7 @@ idf_component_register(
         crid_messages.c
         crid_gb46750.c
         crid_time.c
+        crid_rtc.c
         crid_wifi.c
         crid_patrol.c
         crid_web.c
@@ -30,7 +31,7 @@ idf_component_register(
         esp_partition
     # 自签证书直接嵌进固件：_binary_servercert_pem_start / _binary_prvtkey_pem_start
     EMBED_TXTFILES "certs/servercert.pem" "certs/prvtkey.pem"
-    PRIV_REQUIRES soc opendroneid)
+    PRIV_REQUIRES soc opendroneid esp_driver_i2c)
 
 target_link_libraries(${COMPONENT_LIB} m)
 

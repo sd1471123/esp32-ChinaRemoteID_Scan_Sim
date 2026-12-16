@@ -198,7 +198,7 @@ void crid_build_location_message(const cn_crid_config_t *config, uint8_t *messag
     // 字节21-22: 时间戳 (自当前小时起的 0.1 秒单位，小端序)
     // 范围: 0 ~ 35999 (表示 0.0s ~ 3599.9s)；无效值: 0xFFFF
     //
-    // 关键：绝不能拿「1970-01-01 + 开机秒数」当年内时间用。设备没有 RTC，
+    // 关键：绝不能拿「1970-01-01 + 开机秒数」当年内时间用。设备不联网（RTC 可选），
     // 未授时时 gettimeofday 给的是 1970 年，算出来的「小时内秒数」虽然落在
     // 合法区间，却和真实时钟完全无关；System 报文那边更会直接溢出成 2057 年。
     // 统一由 crid_time 提供时间：未校准就老老实实写「无效」。
@@ -268,7 +268,7 @@ void crid_build_system_message(const cn_crid_config_t *config, uint8_t *message)
     write_le16(&message[18], encode_altitude(config->operator_alt));
 
     // 字节20-23: 时间戳 (自 2019-01-01 00:00:00 UTC 的秒数，小端序)
-    // 0 = 未知。设备无 RTC，未授时时 system time 是 1970-01-01 + uptime，
+    // 0 = 未知。设备不联网（RTC 可选），未授时时 system time 是 1970-01-01 + uptime，
     // 直接相减会得到负数，强转 uint32 后变成 2057 年——这是最容易被一眼识破
     // 的伪造特征，所以这里必须走统一时间基准并做下界保护。
     {

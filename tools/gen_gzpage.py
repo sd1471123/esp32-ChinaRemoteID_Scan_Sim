@@ -14,7 +14,9 @@ def extract_array(name):
     """按 C 语法扫描，取出 static const char NAME[] = "..." ...; 的全部字符串字面量并反转义。
 
     逐字符扫描并跟踪「是否在字符串内」，遇到字符串外的 ';' 即数组结束，
-    这样不会把数组后面的 C 代码（如注释里的引号）误收进来。
+    这样不会把数组后面的 C 代码误收进来。字符串外的 // 与 /* */ 注释要跳过：
+    PAGE_HTML 数组中间夹着说明注释，注释里的成对引号以前会被当成字符串字面量
+    塞进网页，导致生成的 JS 语法直接坏掉。
     """
     decl = "static const char %s[] =" % name
     i = src.index(decl)
@@ -25,6 +27,16 @@ def extract_array(name):
     while k < len(src):
         c = src[k]
         if cur is None:
+            if c == '/' and k + 1 < len(src) and src[k + 1] == '/':
+                # C 行注释：整行跳过
+                nl = src.find('\n', k)
+                k = len(src) if nl < 0 else nl + 1
+                continue
+            if c == '/' and k + 1 < len(src) and src[k + 1] == '*':
+                # C 块注释：跳到 */
+                endc = src.find('*/', k + 2)
+                k = len(src) if endc < 0 else endc + 2
+                continue
             if c == '"':
                 cur = []
                 esc = False

@@ -696,7 +696,7 @@ static const char PAGE_HTML[] =
 "</div>"
 "</div>"
 "<details class='tip'><summary>说明：记录了什么、能存多久、时间为什么不对</summary><div>"
-"<b>记录默认开启</b>：设备没有 RTC，上电时时间是空的，先写下的条目只能记「上电计时」。"
+"<b>记录默认开启</b>：未接 RTC 时上电时间是空的，先写下的条目只能记「上电计时」；接了 PCF8563 RTC 的机器上电即带真实时间，记录直接按真实时间写入。"
 "新机或擦除后上电<b>就会开始记录</b>，不用先去拨开关；想要更准的时间，可在<b>授时成功</b>（页面顶部「运行模式」里那条状态变绿）之后再关注记录。"
 "开关<i>每拨一次就存进设备</i>，断电重启会沿用你上次的选择。"
 "<br>授时<b>不会</b>替你打开记录，开关始终由你决定，看到「记录：开」才是真的在记。"
@@ -711,8 +711,9 @@ static const char PAGE_HTML[] =
 "（合并时底部会显示进度），地图上画出整条连线、起点（绿）、终点（红）与当前点（白圈）；"
 "「播放」按时间顺序走完全部记录，回放到哪一页上方的表格就自动翻到哪一页并高亮该行，速度可选 1x/2x/4x。"
 "地图瓦片需要手机联网，没有网络时自动换成内置的比例网格（仍有轨迹形状与比例尺）。"
-"<br>设备没有 RTC，<b>时间以手机为准</b>：打开本页时会把手机时间同步给设备，"
-"同步之前写入的条目只有上电计时，显示为「上电 hh:mm:ss」；断电后上电计时会归零，"
+"<br>没接 RTC（或 RTC 掉电失效）时<b>时间以手机为准</b>：打开本页时会把手机时间同步给设备，"
+"有 PCF8563 RTC 的一并写入 RTC，断电后由 RTC 纽扣电池继续走时，重新上电即可直接恢复真实时间。"
+"从未授时且 RTC 无效时写入的条目只有上电计时，显示为「上电 hh:mm:ss」；断电后上电计时会归零，"
 "但已经存下的时间戳不会变。"
 "<br>「清空记录」只是把日志代次加一，毫秒级完成，不会擦整个分区，之后新记录会自然覆盖旧数据。"
 "<br>只想删掉其中<b>一台</b>无人机，点它那一行的「<b>删除</b>」：设备给这个目标记一个"
@@ -1594,22 +1595,24 @@ static const char PAGE_HTML[] =
 "document.getElementById('liveinfo').textContent=t;"
 "if(live){live.setCenter(apos(j.latitude,j.longitude));}"
 "trailPush(j.latitude,j.longitude);"
-"tStat(!!j.tsync,j.tnow);tLast=j.tsync?1:0;}"
+"tStat(!!j.tsync,j.tnow,j.rtc,j.tsrc);tLast=j.tsync?1:0;}"
 "catch(e){}"
 "tAuto();}"
-// ---- 设备授时：GB46750 数据项 020 需要真实 Unix 毫秒，设备本身无 RTC/不联网 ----
-"var sT=0,tTries=0,tDone=false,tBad='',tNext=0,tLast=-1;"
-// 授时状态条：设备有没有拿到真实时间，一眼能看见。未校准时报文里的时间字段
-// 一律按标准写「未知」，绝不拿「1970+开机秒数」冒充真实时间。tBad 缓存上次
-// 失败原因，这样每 2 秒的轮询不会把「为什么失败」刷掉。
+// ---- 设备授时：GB46750 数据项 020 需要真实 Unix 毫秒；有 PCF8563 RTC 时授时会写回 ----
+"var sT=0,tTries=0,tDone=false,tBad='',tNext=0,tLast=-1,tRtc=0,tIsRtc=0;"
+// 授时状态条：设备有没有拿到真实时间、时间是从 RTC 恢复的还是网页授时的，一眼能看见。
+// 未校准时报文里的时间字段一律按标准写「未知」，绝不拿「1970+开机秒数」冒充真实时间。
+// tBad 缓存上次失败原因，这样每 2 秒的轮询不会把「为什么失败」刷掉。
 "function tClock(sec){var d=new Date(sec*1000);"
 "return pad2(d.getHours())+':'+pad2(d.getMinutes())+':'+pad2(d.getSeconds());}"
-"function tStat(ok,sec){var e=document.getElementById('tstat');if(!e)return;"
+"function tStat(ok,sec,rtc,tsrc){var e=document.getElementById('tstat');if(!e)return;"
+"if(rtc!==undefined)tRtc=rtc?1:0;if(tsrc!==undefined)tIsRtc=(tsrc===1)?1:0;"
 "if(ok&&sec){tBad='';e.className='ok';"
-"e.textContent='时间已校准 · 设备时钟 '+tClock(sec)+'（报文按此时间发送）';}"
+"e.textContent='时间已校准 · 设备时钟 '+tClock(sec)+(tRtc?(tIsRtc?' · 来自 PCF8563 RTC':' · 已写入 PCF8563 RTC'):'')+'（报文按此时间发送）';}"
 "else if(tBad){e.className='bad';"
 "e.textContent='授时失败 · '+tBad+'（报文时间按「未知」发送）';}"
-"else{e.className='';e.textContent='时间未校准 · 报文时间字段按「未知」发送';}}"
+"else{e.className='';"
+"e.textContent=tRtc?'时间未校准 · PCF8563 RTC 无有效时间（VL 置位），等待网页授时写入':'时间未校准 · 报文时间字段按「未知」发送';}}"
 // 何时该自动授时：每 10 分钟刷一次（防手机时间被调整），另外设备重启/OTA 后
 // 校准会丢失，tLast 从 1 变 0 时立刻补一次——否则用户要干等 10 分钟才恢复。
 "function tAuto(){if(tTries>0)return;if(Date.now()<tNext)return;"
@@ -1984,7 +1987,7 @@ static const char PAGE_HTML[] =
 "else{r=await fetch('/api/time',{method:'POST',"
 "headers:{'Content-Type':'application/json'},body:JSON.stringify({epoch_ms:sT})});j=await r.json();}"
 "}catch(e){bad=(e&&e.message)||'请求失败';j=null;}"
-"if(j&&j.ok){tTries=0;tNext=0;tLast=1;tStat(true,j.now);"
+"if(j&&j.ok){tTries=0;tNext=0;tLast=1;tIsRtc=0;tStat(true,j.now);"
 "if(!tDone){tDone=true;msg('设备时间已校准：'+tClock(j.now)+'，轨迹按真实时间写入',true);}"
 "return;}"
 "if(j&&!j.ok)bad='设备拒绝了这个时间（检查手机系统时间是否准确）';"
@@ -3019,12 +3022,17 @@ static esp_err_t handler_status(httpd_req_t *req) {
     cJSON_AddNumberToObject(j, "heap", (double)esp_get_free_heap_size());
     cJSON_AddNumberToObject(j, "hmin", (double)esp_get_minimum_free_heap_size());
     cJSON_AddNumberToObject(j, "hblk", (double)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
-    // 授时状态：设备无 RTC，时间全靠网页上报。页面据此显示「已校准/未校准」，
-    // 并显示设备当前时钟——秒针在走就是授时成功最直接的证据。
+    // 授时状态：时间来自 PCF8563 RTC（上电恢复）或网页授时。页面据此显示
+    // 「已校准/未校准」与时间来源，并显示设备当前时钟——秒针在走就是授时成功最直接的证据。
     //   tsync = 1 已校准；tnow = 设备 Unix 秒（未校准时为 0）
+    //   rtc = 1 检测到 PCF8563；rtcok = 1 RTC 内时间有效；
+    //   tsrc = 0 未校准 / 1 上电由 RTC 恢复 / 2 网页授时（有 RTC 时已写入 RTC）
     uint64_t tnow = crid_time_epoch_ms();
     cJSON_AddNumberToObject(j, "tsync", tnow ? 1 : 0);
     cJSON_AddNumberToObject(j, "tnow", (double)(tnow / 1000));
+    cJSON_AddNumberToObject(j, "rtc", crid_time_rtc_present() ? 1 : 0);
+    cJSON_AddNumberToObject(j, "rtcok", crid_time_rtc_valid() ? 1 : 0);
+    cJSON_AddNumberToObject(j, "tsrc", (int)crid_time_source());
 
     const char *s = cJSON_PrintUnformatted(j);
     httpd_resp_set_type(req, "application/json");
@@ -3109,7 +3117,7 @@ static void time_reply(httpd_req_t *req, uint64_t asked_ms) {
     httpd_resp_sendstr(req, out);
 }
 
-// 浏览器授时：设备无 RTC/不联网，用网页的 Unix 毫秒校准 GB46750 数据项 020
+// 浏览器授时：用网页的 Unix 毫秒校准 GB46750 数据项 020；有 PCF8563 RTC 时同时写回 RTC
 static esp_err_t handler_time(httpd_req_t *req) {
     char buf[128];
     int len = httpd_req_recv(req, buf, sizeof(buf) - 1);

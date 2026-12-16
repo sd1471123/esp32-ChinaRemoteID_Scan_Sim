@@ -101,6 +101,75 @@ App 走 BLE 或热点取数，**不连热点也能看实时数据、改配置**�
 8. 固件升级：点页面右上角「固件升级」打开面板，选择 `remoteid_scanner.bin` 上传，设备写入另一个 app 分区、校验通过后自动重启（详见上一节）。
 9. 轨迹留档：接收模式会自动把目标位置写进 flash（每目标最快 5 秒一条），页面「历史轨迹」卡片可看目标列表、分页轨迹点（30 条/页，可一直翻到最早一条）、把该目标的全部轨迹点合并成完整航线在地图上回放，或导出全部 CSV 到手机/电脑。
 
+## PCF8563 RTC 时钟模块（可选）
+
+固件支持外接 **PCF8563T / PCF8563** RTC（I2C，7 位地址 `0x51`，100 kHz）。
+不接也能正常用，时间由网页授时；接上后由纽扣电池（CR2032 等）在断电期间继续走时，**上电即带真实时间**，
+GB42590 / GB46750 的时间戳和轨迹日志从第一帧起就是真实时间，不用等手机连上网页授时。
+网页打开后仍会用手机时间校准一次并写回 RTC（之后每 10 分钟再校准 / 写回），抵消晶振漂移。
+
+| PCF8563 模块 | ESP32-C5 | ESP32-S3（57×28 板） |
+|---|---|---|
+| VCC | 3V3 | 3V3 |
+| GND | GND | GND |
+| SDA | GPIO3 | GPIO15 |
+| SCL | GPIO26 | GPIO16 |
+| INT | 不接 | 不接 |
+| COT / CLKOUT | 不接 | 不接 |
+
+- **供电用 3.3 V**，不要接 5 V：模块自带上拉时会把 SDA/SCL 拉到 5 V，超出 ESP32 引脚耐压。
+  SDA/SCL 各需 4.7 kΩ～10 kΩ 上拉到 3V3，常见模块已焊好；固件同时打开了芯片内部弱上拉兜底。
+- 引脚宏在 `main/crid_rtc.c` 顶部（`RTC_I2C_SDA_PIN` / `RTC_I2C_SCL_PIN`，按 `CONFIG_IDF_TARGET_ESP32S3` 区分），要换脚只改这两处。
+- 首次使用：装好纽扣电池（不装也能用，只是断电丢时间）→ 上电 → 连热点打开网页，让手机授时一次写进 RTC；之后断电再上电会自动恢复。
+- 电池没电 / 被拔掉时芯片的 **VL** 标志会置位，固件判定 RTC 时间无效并回退到「等网页授时」，不会拿错时间去发报文。
+- 网页授时状态条会显示来源（`来自 PCF8563 RTC` / `已写入 PCF8563 RTC` / `PCF8563 RTC 无有效时间（VL 置位）`）；
+  `/api/status` 新增 `rtc`、`rtcok`、`tsrc` 字段；串口日志关键字 `CN_C-RID_RTC` 与 `CN_C-RID_TIME`。
+- RTC 内按 UTC 存时间，与固件现有 `crid_time` 基准一致；年份可表示 2000~2099。
+
+### 引脚避让表
+
+| GPIO | ESP32-C5 | ESP32-S3 |
+|---|---|---|
+| 0 | 按键 ← | BOOT 键 / 按键 ←，兼 strapping |
+| 1 | 按键 → | 按键 →（预留） |
+| 2 | strapping，避开 | 空闲（可用，但夹在 1 和 3 之间） |
+| 3 | **RTC SDA** | strapping，避开 |
+| 4 | LCD AO/DC | LCD AO/DC |
+| 5 | LCD RESET | LCD RESET |
+| 6 | LCD SCL | LCD SCL |
+| 7 | LCD SDI(MOSI)，兼 strapping | LCD SDI(MOSI) |
+| 8 | 按键 B（频段） | 按键 B（频段） |
+| 9 | 按键 M（模式） | 按键 M（模式） |
+| 10 | LCD CS | LCD CS |
+| 11 | UART0 TX（板载 USB 转串口） | 空闲（S3 可用，为与 C5 统一规则避开） |
+| 12 | UART0 RX（板载 USB 转串口） | 空闲（同上） |
+| 13 | USB D-（原生 USB） | 空闲（S3 可用，同上避开） |
+| 14 | USB D+（原生 USB） | 空闲（同上） |
+| 15 | SPICS1（带 PSRAM 模组）/ 官方排针 NC | **RTC SDA** |
+| 16 | SPI Flash/PSRAM | **RTC SCL** |
+| 17 | SPI Flash/PSRAM | 空闲 |
+| 18 | SPI Flash/PSRAM | 空闲 |
+| 19 | SPI Flash/PSRAM | USB D- |
+| 20 | SPI Flash/PSRAM | USB D+ |
+| 21 | SPI Flash/PSRAM | 空闲 |
+| 22 | SPI Flash/PSRAM | 无此脚 |
+| 23 | LCD 背光 BL | LCD 背光 BL |
+| 24 | 按键 R（旋转） | 按键 R（旋转，预留） |
+| 25 | 蜂鸣器 | 蜂鸣器 |
+| 26 | **RTC SCL** | SPI Flash/PSRAM |
+| 27 | 板载 RGB（WS2812），兼 strapping | SPI Flash/PSRAM |
+| 28 | BOOT 键，兼 strapping | SPI Flash/PSRAM |
+| 29–32 | 无此脚 | SPI Flash/PSRAM |
+| 33–37 | 无此脚 | 八线 PSRAM（N16R8 占用） |
+| 38 | 无此脚 | 空闲 |
+| 39–42 | 无此脚 | 空闲（39–42 兼 JTAG，调试走 USB 时可用） |
+| 43–44 | 无此脚 | UART0 TX/RX（板载 TX/RX 排针） |
+| 45–46 | 无此脚 | strapping，避开 |
+| 47 | 无此脚 | 空闲 |
+| 48 | 无此脚 | 板载 RGB（WS2812） |
+
+结论：**C5 的 SDA = GPIO3、SCL = GPIO26**（GPIO3 是 C5 上最靠前的真正空闲脚，4/5 已被屏幕占用、2 是 strapping、11/12 是串口桥、13/14 是 USB、15 不可用、16–22 是 Flash/PSRAM）；**S3 的 SDA = GPIO15、SCL = GPIO16**（排针上相邻、无复用冲突；比它靠前的 2 孤立、3 是 strapping、11–14 虽可用但与 C5 的 UART0/USB 引脚撞号，为避免两块板接错线统一避开）。ESP32 的 I2C 走 GPIO 交换矩阵，任意空闲 GPIO 都能做 SDA/SCL，选脚纯粹是避让冲突。
+
 ## 构建与烧录
 
 ### Windows 一键构建（推荐）

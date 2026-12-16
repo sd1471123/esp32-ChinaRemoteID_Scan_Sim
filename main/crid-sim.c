@@ -26,6 +26,7 @@
 #include "crid_config.h"
 #include "crid_messages.h"
 #include "crid_gb46750.h"
+#include "crid_time.h"
 #include "crid_wifi.h"
 #include "crid_web.h"
 #include "crid_ota.h"
@@ -206,6 +207,11 @@ void app_main(void) {
         ret = nvs_flash_init();
     }
     ESP_ERROR_CHECK(ret);
+
+    // 1.1 时间基准：先探测外接 PCF8563 RTC 并尝试恢复时间。接了就绪后
+    //     上电即带真实时间（报文时间戳 / 轨迹日志不用等网页授时）；
+    //     没接或电池失效时保持未校准，后续仍由网页授时，行为与旧固件一致。
+    crid_time_init();
 
     // 2. 初始化 TCP/IP 网络接口
     ESP_ERROR_CHECK(esp_netif_init());
