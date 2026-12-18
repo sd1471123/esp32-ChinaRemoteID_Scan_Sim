@@ -1,4 +1,5 @@
 #include "crid_config.h"
+#include "crid_alert.h"
 #include <string.h>
 #include <stdio.h>
 #include "esp_system.h"
@@ -61,6 +62,11 @@ void crid_config_init_default(cn_crid_config_t *config) {
     // 默认「自动」：航向跟随巡游轨迹、垂直速度跟随高度波动，行为与旧固件一致
     config->heading_mode = 0;
     config->vspd_mode = 0;
+    // 声光提示：出厂默认开启，针脚取板级默认（C5：25/27，S3：25/48）
+    config->buzzer_en = 1;
+    config->buzzer_pin = (int8_t)crid_alert_default_buzzer_pin();
+    config->led_en = 1;
+    config->led_pin = (int8_t)crid_alert_default_led_pin();
     // 气压高度默认与海拔同值（起飞点即气压基准），用户可单独声明
     config->baro_altitude = config->altitude_msl;
     config->status = STATUS_AIRBORNE;
@@ -251,7 +257,7 @@ typedef struct __attribute__((packed)) {
 } crid_persist_v3_t;
 
 #define CRID_PERSIST_MAGIC   0x44495243UL
-#define CRID_PERSIST_VERSION 6
+#define CRID_PERSIST_VERSION 7
 
 // v4: 在 v3 之后追加「地面海拔」与「高度波动幅度」。
 // 直接内嵌 v3 结构体，避免再抄一遍三十个字段；两者都是 packed，长度确定。
@@ -276,12 +282,22 @@ typedef struct __attribute__((packed)) {
     char ap_password[CRID_AP_PASS_MAX_LEN + 1];
 } crid_persist_v6_t;
 
+// v7: 追加接收模式声光提示（蜂鸣器 / LED 的开关与针脚）。
+// 旧存档（v1~v6）没有这四项，迁移时沿用 init_default() 里的板级默认值。
+typedef struct __attribute__((packed)) {
+    crid_persist_v6_t v6;
+    uint8_t buzzer_en;
+    int8_t  buzzer_pin;
+    uint8_t led_en;
+    int8_t  led_pin;
+} crid_persist_v7_t;
+
 esp_err_t crid_config_save_nvs(const cn_crid_config_t *config) {
     if (config == NULL) return ESP_ERR_INVALID_ARG;
 
-    crid_persist_v6_t p;
+    crid_persist_v7_t p;
     memset(&p, 0, sizeof(p));
-    crid_persist_v5_t *q = &p.v5;      // 前 5 个版本的字段原样保留在 v5 里
+    crid_persist_v5_t *q = &p.v6.v5;   // 前 6 个版本的字段原样保留在 v6 里
     q->v4.v3.magic = CRID_PERSIST_MAGIC;
     q->v4.v3.version = CRID_PERSIST_VERSION;
     strncpy(q->v4.v3.uas_id, config->uas_id, CRID_UAS_ID_MAX_LEN);
@@ -314,8 +330,12 @@ esp_err_t crid_config_save_nvs(const cn_crid_config_t *config) {
     q->baro_altitude = config->baro_altitude;
     q->heading_mode = config->heading_mode ? 1 : 0;
     q->vspd_mode = config->vspd_mode ? 1 : 0;
-    strncpy(p.ap_password, config->ap_password, CRID_AP_PASS_MAX_LEN);
-    p.ap_password[CRID_AP_PASS_MAX_LEN] = '\0';
+    strncpy(p.v6.ap_password, config->ap_password, CRID_AP_PASS_MAX_LEN);
+    p.v6.ap_password[CRID_AP_PASS_MAX_LEN] = '\0';
+    p.buzzer_en  = config->buzzer_en ? 1 : 0;
+    p.buzzer_pin = config->buzzer_pin;
+    p.led_en     = config->led_en ? 1 : 0;
+    p.led_pin    = config->led_pin;
 
     nvs_handle_t handle;
     esp_err_t ret = nvs_open(CRID_NVS_NAMESPACE, NVS_READWRITE, &handle);
@@ -482,6 +502,21 @@ bool crid_config_load_nvs(cn_crid_config_t *config) {
             ESP_LOGW(TAG, "Stored AP password invalid (len=%u), fallback to default", (unsigned)pl);
             strncpy(config->ap_password, CRID_AP_PASS_DEFAULT, CRID_AP_PASS_MAX_LEN);
             config->ap_password[CRID_AP_PASS_MAX_LEN] = '\0';
+        }
+    }
+
+    // v7 新增：声光提示（蜂鸣器 / LED 开关与针脚）。
+    // 旧存档（v1~v6）没有这四项：保留 init_default() 里的板级默认值（开启 + 默认针脚）。
+    if (p1->version >= 7 && len >= sizeof(crid_persist_v7_t)) {
+        const crid_persist_v7_t *p7 = (const crid_persist_v7_t *)raw;
+        config->buzzer_en = p7->buzzer_en ? 1 : 0;
+        config->led_en    = p7->led_en ? 1 : 0;
+        const int max_gpio = crid_alert_max_gpio();
+        if (p7->buzzer_pin >= -1 && p7->buzzer_pin <= max_gpio) {
+            config->buzzer_pin = p7->buzzer_pin;
+        }
+        if (p7->led_pin >= -1 && p7->led_pin <= max_gpio) {
+            config->led_pin = p7->led_pin;
         }
     }
 

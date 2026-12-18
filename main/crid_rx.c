@@ -14,6 +14,7 @@
 #include "crid_rx.h"
 #include "crid_config.h"
 #include "crid_log.h"
+#include "crid_alert.h"
 #include "esp_wifi.h"
 #include "esp_wifi_types.h"
 #include "esp_log.h"
@@ -88,6 +89,7 @@ typedef struct {
 
 static QueueHandle_t s_queue = NULL;
 static TaskHandle_t  s_task = NULL;
+static TaskHandle_t  s_alert_task = NULL;
 static volatile bool s_running = false;
 
 static rx_track_t s_tracks[CRID_RX_MAX_TRACKS];
@@ -485,6 +487,36 @@ static rx_track_t *alloc_track(const uint8_t *mac) {
     return slot;
 }
 
+/* ================================================================
+ * 声光提示任务：跟随刷新节奏（1 秒，与网页 /api/rx 轮询一致）。
+ * 只有这一轮真的解码到新报文才提示，按最近 2 秒内仍在刷新的目标数响 1 / 2 / 3 声
+ * （LED 同步闪 1 / 2 / 3 下，>=3 统一 3 声）；无人机停发后没有新报文，提示随之停止。
+ * 蜂鸣器 / LED 的开关与针脚由 crid_alert 模块按网页配置统一处理。
+ * ================================================================ */
+static void rx_alert_task(void *pv) {
+    (void)pv;
+    uint32_t last_ok = s_parse_ok;
+    while (s_running) {
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        if (!s_running) break;
+
+        /* 解码计数没变：这一轮没有新报文，不算刷新，不提示 */
+        uint32_t ok = s_parse_ok;
+        if (ok == last_ok) continue;
+        last_ok = ok;
+
+        int online = 0;
+        uint32_t now = esp_log_timestamp();
+        for (int i = 0; i < CRID_RX_MAX_TRACKS; i++) {
+            rx_track_t *t = &s_tracks[i];
+            if (t->active && (now - t->last_seen_ms) <= 2000) online++;
+        }
+        if (online > 0) crid_alert_rx(online);   // 没有在线目标不提示
+    }
+    s_alert_task = NULL;
+    vTaskDelete(NULL);
+}
+
 static void rx_parse_task(void *pv) {
     rx_msg_t msg;
     while (s_running) {
@@ -657,6 +689,12 @@ esp_err_t crid_rx_start(uint8_t listen_channel) {
         return ESP_ERR_NO_MEM;
     }
 
+    // 声光提示任务：跟随 1 秒刷新，有新报文才按在线无人机数量响 1/2/3 声
+    if (xTaskCreate(rx_alert_task, "crid_rx_alert", 2048, NULL, 4, &s_alert_task) != pdPASS) {
+        ESP_LOGW(TAG, "创建声光提示任务失败，接收提示不可用");
+        s_alert_task = NULL;
+    }
+
     ESP_LOGI(TAG, "接收模式启动: 监听信道 %u", listen_channel);
     return ESP_OK;
 }
@@ -666,12 +704,15 @@ void crid_rx_stop(void) {
     s_running = false;
     esp_wifi_set_promiscuous(false);
 
-    // 等解析任务自行退出（最多 1s）
-    for (int i = 0; i < 20 && s_task != NULL; i++) {
-        if (eTaskGetState(s_task) == eDeleted || eTaskGetState(s_task) == eInvalid) break;
+    // 等解析任务与声光提示任务自行退出（最多 1s）
+    for (int i = 0; i < 20 && (s_task != NULL || s_alert_task != NULL); i++) {
+        if ((s_task == NULL || eTaskGetState(s_task) == eDeleted || eTaskGetState(s_task) == eInvalid) &&
+            (s_alert_task == NULL || eTaskGetState(s_alert_task) == eDeleted || eTaskGetState(s_alert_task) == eInvalid)) break;
         vTaskDelay(pdMS_TO_TICKS(50));
     }
     s_task = NULL;
+    s_alert_task = NULL;
+    crid_alert_all_off();   // 停掉正在响的提示音并熄灯
 
     if (s_queue) {
         vQueueDelete(s_queue);

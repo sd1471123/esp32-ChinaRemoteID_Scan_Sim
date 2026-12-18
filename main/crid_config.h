@@ -188,6 +188,12 @@ typedef struct {
     uint8_t heading_mode;                    // 航向来源
     uint8_t vspd_mode;                       // 垂直速度来源
 
+    // 接收模式声光提示（收到无人机信号时蜂鸣器 / 板载 WS2812 提示）
+    uint8_t buzzer_en;                       // 蜂鸣器开关 (0=关 1=开)
+    int8_t  buzzer_pin;                      // 蜂鸣器 GPIO，-1 = 不驱动
+    uint8_t led_en;                          // LED 开关 (0=关 1=开)
+    int8_t  led_pin;                         // WS2812 GPIO，-1 = 不驱动
+
     // --- 运行时状态（不持久化，每次上电重新建立） ---
     // 轨迹相位角：半径与角速度由「水平速度」反算（R = v/ω），这个角随之推进，
     // 保证广播速度与相邻两帧位置差严格一致。

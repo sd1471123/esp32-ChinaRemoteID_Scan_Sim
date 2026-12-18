@@ -28,7 +28,8 @@ const F=['uas_id','drone_name','operator_id','realname_id','ssid','ap_password',
 'speed_horizontal','heading','heading_mode','speed_vertical','vspd_mode',
 'operator_latitude','operator_longitude','operator_altitude',
 'status','height_type','operator_location_type',
-'patrol_speed','altitude_wave','patrol_radius_lat','patrol_radius_lon','ua_category_gb'];
+'patrol_speed','altitude_wave','patrol_radius_lat','patrol_radius_lon','ua_category_gb',
+'buzzer_pin','led_pin'];
 function msg(t,ok){const m=document.getElementById('msg');m.textContent=t;
 m.style.color=ok?'#0a7d43':'#c0392b';}
 function fld(k){return document.getElementById(k);}
@@ -247,6 +248,12 @@ if(!j.has5g){var bb=document.getElementById('bandbox');if(bb)bb.style.display='n
 var bl=document.getElementById('bandln');if(bl)bl.style.display='none';}
 setRole((+j.band===1)?!!j.tx_5g:!!j.tx_2g);
 document.querySelectorAll('input[name=std]').forEach(function(r){r.checked=(+r.value===j.rid_standard);});
+document.querySelectorAll('input[name=buzzer_en]').forEach(function(r){r.checked=(r.value===(j.buzzer_en?'1':'0'));});
+document.querySelectorAll('input[name=led_en]').forEach(function(r){r.checked=(r.value===(j.led_en?'1':'0'));});
+if(!window.PINDD){window.PINDD=1;
+ddMake('9','buzzer_pin',j.buzzer_pin_choices||[],'-- 选择蜂鸣器针脚 --');
+ddMake('10','led_pin',j.led_pin_choices||[],'-- 选择 LED 针脚 --');}
+ddSync('buzzer_pin');ddSync('led_pin');
 uatSync();statusSync();gbcSync();bandUI();modeUI();stdUI();
 ddSync('heading_mode');ddSync('vspd_mode');ddSync('height_type');ddSync('operator_location_type');
 if(typeof altSync==='function')altSync('load');
@@ -257,13 +264,15 @@ const NUM=['channel','beacon_interval_ms','ua_type','base_latitude','base_longit
 'base_altitude_msl','ground_altitude','baro_altitude','operator_latitude','operator_longitude',
 'operator_altitude','altitude_agl','speed_horizontal','speed_vertical','heading','heading_mode',
 'vspd_mode','height_type','operator_location_type','status',
-'patrol_speed','altitude_wave','patrol_radius_lat','patrol_radius_lon','ua_category_gb'];
+'patrol_speed','altitude_wave','patrol_radius_lat','patrol_radius_lon','ua_category_gb',
+'buzzer_pin','led_pin'];
 async function save(){const d={};F.forEach(function(k){
 const v=fld(k).value;
 d[k]=NUM.indexOf(k)>=0?(v===''?null:parseFloat(v)):v;});
 const _b=+getRadio('band'),_L=LASTCFG||{};
 const _tx=roleTx()?1:0,_rx=_tx?0:1;
 d.band=_b;d.rid_standard=+getRadio('std');
+d.buzzer_en=+getRadio('buzzer_en');d.led_en=+getRadio('led_en');
 d.tx_2g=_b===0?_tx:(_L.tx_2g!==undefined?_L.tx_2g:1);
 d.rx_2g=_b===0?_rx:(_L.rx_2g!==undefined?_L.rx_2g:0);
 d.tx_5g=_b===1?_tx:(_L.tx_5g!==undefined?_L.tx_5g:1);
@@ -368,6 +377,7 @@ document.getElementById('stdbox').style.display=tx?'block':'none';
 document.querySelectorAll('.txonly').forEach(function(e){e.style.display=tx?'':'none';});
 document.getElementById('rxbox').style.display=rx?'block':'none';
 const lg=document.getElementById('logbox');if(lg)lg.style.display=rx?'':'none';
+const ab=document.getElementById('alertbox');if(ab)ab.style.display=rx?'':'none';
 if(tx&&typeof lgStop==='function')lgStop();
 if(rx)logRefresh();
 if(rx&&!rxTimer){pollRx();rxTimer=setInterval(pollRx,2000);}
@@ -528,7 +538,7 @@ f1(t.altitude_agl)+' m'+(t.agl_type!==undefined?' · '+AGLT[t.agl_type]:''));
 row('气压高度 (014)',t.altitude_baro===undefined?undefined:f1(t.altitude_baro)+' m');
 row('水平速度',f1(t.speed_horizontal)+' m/s');
 row('垂直速度 (012)',f1(t.speed_vertical)+' m/s');
-row('航向',f1(t.direction)+' °');
+row('航向',(t.direction>=360?'--':f1(t.direction)+' °'));
 if(t.has_op_loc){
 row('飞手纬度',f6(t.op_latitude));
 row('飞手经度',f6(t.op_longitude));
@@ -582,7 +592,7 @@ h+=`<div class="kv">`
 +cell(f6(t.longitude),'','经度','hl')
 +cell(f1(t.altitude_geo),'m','大地高度')
 +cell(f1(t.speed_horizontal),'m/s','水平速度')
-+cell(f1(t.direction),'°','航向')
++cell(t.direction>=360?'--':f1(t.direction),(t.direction>=360?'':'°'),'航向')
 +cell(f1(t.speed_vertical),'m/s','垂直速度')
 +`</div>`;
 const idt=[];
@@ -730,18 +740,20 @@ const t='实时广播位置: '+j.latitude.toFixed(6)+', '+j.longitude.toFixed(6)
 document.getElementById('liveinfo').textContent=t;
 if(live){live.setCenter(apos(j.latitude,j.longitude));}
 trailPush(j.latitude,j.longitude);
-tStat(!!j.tsync,j.tnow);tLast=j.tsync?1:0;}
+tStat(!!j.tsync,j.tnow,j.rtc,j.tsrc);tLast=j.tsync?1:0;}
 catch(e){}
 tAuto();}
-var sT=0,tTries=0,tDone=false,tBad='',tNext=0,tLast=-1;
+var sT=0,tTries=0,tDone=false,tBad='',tNext=0,tLast=-1,tRtc=0,tIsRtc=0;
 function tClock(sec){var d=new Date(sec*1000);
 return pad2(d.getHours())+':'+pad2(d.getMinutes())+':'+pad2(d.getSeconds());}
-function tStat(ok,sec){var e=document.getElementById('tstat');if(!e)return;
+function tStat(ok,sec,rtc,tsrc){var e=document.getElementById('tstat');if(!e)return;
+if(rtc!==undefined)tRtc=rtc?1:0;if(tsrc!==undefined)tIsRtc=(tsrc===1)?1:0;
 if(ok&&sec){tBad='';e.className='ok';
-e.textContent='时间已校准 · 设备时钟 '+tClock(sec)+'（报文按此时间发送）';}
+e.textContent='时间已校准 · 设备时钟 '+tClock(sec)+(tRtc?(tIsRtc?' · 来自 PCF8563 RTC':' · 已写入 PCF8563 RTC'):'')+'（报文按此时间发送）';}
 else if(tBad){e.className='bad';
 e.textContent='授时失败 · '+tBad+'（报文时间按「未知」发送）';}
-else{e.className='';e.textContent='时间未校准 · 报文时间字段按「未知」发送';}}
+else{e.className='';
+e.textContent=tRtc?'时间未校准 · PCF8563 RTC 无有效时间（VL 置位），等待网页授时写入':'时间未校准 · 报文时间字段按「未知」发送';}}
 function tAuto(){if(tTries>0)return;if(Date.now()<tNext)return;
 if(Date.now()-sT>600000){syncTime();return;}
 if(tLast===0)syncTime();}
@@ -1085,13 +1097,13 @@ const j=await r.json();
 if(j.ok){if(lgMac===mac)logClose();logRefresh();msg('已删除该目标的历史记录',true);}
 else{msg('删除失败: '+(j.error||'未知错误'),false);}
 }catch(e){msg('删除失败: '+e,false);}}
-async function syncTime(){sT=Date.now();tNext=sT+20000;var bad='请求失败';var j=null;
+async function syncTime(){sT=Date.now();var sTz=-new Date().getTimezoneOffset();tNext=sT+20000;var bad='请求失败';var j=null;
 try{var r;
-if(bleOn){r=await fetch('/api/time?ms='+sT);j=await r.json();}
+if(bleOn){r=await fetch('/api/time?ms='+sT+'&tz='+sTz);j=await r.json();}
 else{r=await fetch('/api/time',{method:'POST',
-headers:{'Content-Type':'application/json'},body:JSON.stringify({epoch_ms:sT})});j=await r.json();}
+headers:{'Content-Type':'application/json'},body:JSON.stringify({epoch_ms:sT,tz:sTz})});j=await r.json();}
 }catch(e){bad=(e&&e.message)||'请求失败';j=null;}
-if(j&&j.ok){tTries=0;tNext=0;tLast=1;tStat(true,j.now);
+if(j&&j.ok){tTries=0;tNext=0;tLast=1;tIsRtc=0;tStat(true,j.now);
 if(!tDone){tDone=true;msg('设备时间已校准：'+tClock(j.now)+'，轨迹按真实时间写入',true);}
 return;}
 if(j&&!j.ok)bad='设备拒绝了这个时间（检查手机系统时间是否准确）';

@@ -34,6 +34,7 @@
 #include "crid_patrol.h"
 #include "crid_rx.h"
 #include "crid_ble.h"
+#include "crid_alert.h"
 
 static const char *TAG = "ESP32_CRID_STD";
 
@@ -222,6 +223,22 @@ void app_main(void) {
     // 4. 初始化 C-RID 配置（默认值 + NVS 已保存的用户配置）
     crid_config_init_default(&g_config);
     crid_config_load_nvs(&g_config);
+
+    // 4.0 开机「有屏」判定：启动后 800 ms 内按下 LEFT / RIGHT 键（双模菜单里切换
+    //     SDR / C-RID 的两个键）即视为带屏设备，自动关闭 LED 提示并写回 NVS；
+    //     网页开关之后仍可手动重新打开。蜂鸣器不受影响。
+    if (crid_alert_boot_screen_keys(800)) {
+        ESP_LOGI(TAG, "开机检测到 LEFT/RIGHT 键按下：判定为带屏设备，自动关闭 LED 提示");
+        if (g_config.led_en) {
+            g_config.led_en = 0;
+            crid_config_save_nvs(&g_config);
+        }
+    }
+
+    // 4.1 接收模式声光提示：按配置初始化蜂鸣器 / WS2812 提示外设
+    //     （之后网页保存或恢复初始时由 crid_alert_apply() 热更新）
+    crid_alert_init();
+    crid_alert_apply(&g_config);
 
     // 5. 初始化 Wi-Fi（softAP 始终运行：网页配置入口；band 决定 2.4G / 5.8G）
     ret = crid_wifi_init_ap(g_config.band, crid_band_channel(&g_config),

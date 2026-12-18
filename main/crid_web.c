@@ -11,6 +11,7 @@
 #include "crid_gb46750.h"
 #include "crid_time.h"
 #include "crid_rtc.h"
+#include "crid_alert.h"
 #include "crid_ota.h"
 #include "crid_log.h"
 #include "page_gz.h"
@@ -660,6 +661,50 @@ static const char PAGE_HTML[] =
 "目的地取机型名与经纬度（WGS-84 原始值，由 App 自行转 GCJ-02）；"
 "只有 App 未安装（1.5 秒内没跳走）才退回网页版。</div></details>"
 "</div>"
+// 声光提示：收到无人机信号时蜂鸣器 / 板载 WS2812 提示，只在接收模式显示
+"<div class='card span2 rxonly' id='alertbox' style='display:none'>"
+"<h3>声光提示（收到无人机信号）</h3>"
+"<div class='g'>"
+"<div><label>蜂鸣器</label>"
+"<div class='seg'>"
+"<label><input type='radio' name='buzzer_en' value='1'><span>开启</span></label>"
+"<label><input type='radio' name='buzzer_en' value='0'><span>关闭</span></label>"
+"</div></div>"
+"<div><label>蜂鸣器针脚 GPIO</label>"
+"<div class='dd' id='dd9'>"
+"<div class='dd-btn' id='dd9btn'><span class='dd-txt ph' id='dd9txt'>-- 选择蜂鸣器针脚 --</span>"
+"<span class='dd-car'>&#9662;</span></div>"
+"<div class='dd-panel'><div class='dd-list' id='dd9list'></div></div></div>"
+"<input type='hidden' id='buzzer_pin'></div>"
+"</div>"
+"<div class='g'>"
+"<div><label>LED 提示</label>"
+"<div class='seg'>"
+"<label><input type='radio' name='led_en' value='1'><span>开启</span></label>"
+"<label><input type='radio' name='led_en' value='0'><span>关闭</span></label>"
+"</div></div>"
+"<div><label>LED 针脚 GPIO</label>"
+"<div class='dd' id='dd10'>"
+"<div class='dd-btn' id='dd10btn'><span class='dd-txt ph' id='dd10txt'>-- 选择 LED 针脚 --</span>"
+"<span class='dd-car'>&#9662;</span></div>"
+"<div class='dd-panel'><div class='dd-list' id='dd10list'></div></div></div>"
+"<input type='hidden' id='led_pin'></div>"
+"</div>"
+"<p class='note' style='margin-top:2px'>针脚从下拉列表选择：不驱动（-1）或本芯片可用的 GPIO，括号内为占用情况。"
+"默认：蜂鸣器 GPIO25；LED 为板载 WS2812（ESP32-C5 用 GPIO27，ESP32-S3 用 GPIO48）。"
+"改选自己接线的针脚后保存即生效。</p>"
+"<details class='tip'><summary>说明：提示规则与针脚</summary><div>"
+"仅接收模式生效：每个 1 秒刷新周期内只要解码到<b>新报文</b>，就按最近 2 秒内仍在刷新的目标数提示——"
+"1 架响 1 声、2 架 2 声、3 架及以上响 3 声；LED 同步闪相同次数（绿色，每声/每下 60 ms）。"
+"目标停止发送后不再有新报文，提示随之停止。"
+"<br>蜂鸣器按普通 GPIO 高电平驱动；LED 为 WS2812 类可寻址 RGB，由 RMT 产生单总线时序。"
+"改针脚后保存立即生效并写入 NVS；下拉选「不驱动（-1）」表示不驱动该外设，两者开启时不能共用同一针脚。"
+"<br>针脚列表只包含本芯片可用作输出的 GPIO（已排除 Flash/PSRAM、USB、UART0、strapping 等不可用脚）；"
+"标注「RTC I2C 占用」「LEFT/RIGHT 键」的脚已被固件占用，除非未接 RTC / 不用按键，否则不要改选。"
+"<br><b>带屏设备自动关灯</b>：开机后 0.8 秒内按下面板 <b>← / →</b> 键（双模菜单切换 SDR / C-RID 的两个键），"
+"即判定为带屏设备，自动把 LED 开关置为关闭并保存；之后仍可在这里重新开启。"
+"</div></details>"
+"</div>"
 // 历史轨迹：接收模式落盘才有内容，因此只在接收模式显示，发射模式整卡隐藏
 "<div class='card span2 rxonly' id='logbox' style='display:none'>"
 "<h3 class='lghd open' id='lghd' onclick='logFold()'>历史轨迹"
@@ -807,7 +852,8 @@ static const char PAGE_HTML[] =
 "'speed_horizontal','heading','heading_mode','speed_vertical','vspd_mode',"
 "'operator_latitude','operator_longitude','operator_altitude',"
 "'status','height_type','operator_location_type',"
-"'patrol_speed','altitude_wave','patrol_radius_lat','patrol_radius_lon','ua_category_gb'];"
+"'patrol_speed','altitude_wave','patrol_radius_lat','patrol_radius_lon','ua_category_gb',"
+"'buzzer_pin','led_pin'];"
 "function msg(t,ok){const m=document.getElementById('msg');m.textContent=t;"
 "m.style.color=ok?'#0a7d43':'#c0392b';}"
 "function fld(k){return document.getElementById(k);}"
@@ -1046,6 +1092,13 @@ static const char PAGE_HTML[] =
 "var bl=document.getElementById('bandln');if(bl)bl.style.display='none';}"
 "setRole((+j.band===1)?!!j.tx_5g:!!j.tx_2g);"
 "document.querySelectorAll('input[name=std]').forEach(function(r){r.checked=(+r.value===j.rid_standard);});"
+"document.querySelectorAll('input[name=buzzer_en]').forEach(function(r){r.checked=(r.value===(j.buzzer_en?'1':'0'));});"
+"document.querySelectorAll('input[name=led_en]').forEach(function(r){r.checked=(r.value===(j.led_en?'1':'0'));});"
+// 声光提示针脚下拉：候选项由固件按当前芯片给出（不驱动 -1 + 可用 GPIO + 占用标注）
+"if(!window.PINDD){window.PINDD=1;"
+"ddMake('9','buzzer_pin',j.buzzer_pin_choices||[],'-- 选择蜂鸣器针脚 --');"
+"ddMake('10','led_pin',j.led_pin_choices||[],'-- 选择 LED 针脚 --');}"
+"ddSync('buzzer_pin');ddSync('led_pin');"
 "uatSync();statusSync();gbcSync();bandUI();modeUI();stdUI();"
 "ddSync('heading_mode');ddSync('vspd_mode');ddSync('height_type');ddSync('operator_location_type');"
 "if(typeof altSync==='function')altSync('load');"
@@ -1056,13 +1109,15 @@ static const char PAGE_HTML[] =
 "'base_altitude_msl','ground_altitude','baro_altitude','operator_latitude','operator_longitude',"
 "'operator_altitude','altitude_agl','speed_horizontal','speed_vertical','heading','heading_mode',"
 "'vspd_mode','height_type','operator_location_type','status',"
-"'patrol_speed','altitude_wave','patrol_radius_lat','patrol_radius_lon','ua_category_gb'];"
+"'patrol_speed','altitude_wave','patrol_radius_lat','patrol_radius_lon','ua_category_gb',"
+"'buzzer_pin','led_pin'];"
 "async function save(){const d={};F.forEach(function(k){"
 "const v=fld(k).value;"
 "d[k]=NUM.indexOf(k)>=0?(v===''?null:parseFloat(v)):v;});"
 "const _b=+getRadio('band'),_L=LASTCFG||{};"
 "const _tx=roleTx()?1:0,_rx=_tx?0:1;"
 "d.band=_b;d.rid_standard=+getRadio('std');"
+"d.buzzer_en=+getRadio('buzzer_en');d.led_en=+getRadio('led_en');"
 "d.tx_2g=_b===0?_tx:(_L.tx_2g!==undefined?_L.tx_2g:1);"
 "d.rx_2g=_b===0?_rx:(_L.rx_2g!==undefined?_L.rx_2g:0);"
 "d.tx_5g=_b===1?_tx:(_L.tx_5g!==undefined?_L.tx_5g:1);"
@@ -1186,6 +1241,8 @@ static const char PAGE_HTML[] =
 "document.getElementById('rxbox').style.display=rx?'block':'none';"
 // 历史轨迹只有接收模式才会落盘，发射模式下整卡不显示（也省掉无用的轮询）
 "const lg=document.getElementById('logbox');if(lg)lg.style.display=rx?'':'none';"
+// 声光提示同样只在接收模式有意义（发射模式不会收报文，也不会提示）
+"const ab=document.getElementById('alertbox');if(ab)ab.style.display=rx?'':'none';"
 // 切走时停掉回放定时器，免得在隐藏卡片上空转
 "if(tx&&typeof lgStop==='function')lgStop();"
 "if(rx)logRefresh();"
@@ -2122,6 +2179,46 @@ static esp_err_t handler_rxmapjs(httpd_req_t *req) {
     return httpd_resp_send(req, RXMAP_JS, HTTPD_RESP_USE_STRLEN);
 }
 
+/* 声光提示针脚下拉：[[值, 说明], ...]，值为字符串（与前端 ddMake 的选中比较一致）。
+ * role: 0 = 蜂鸣器，1 = LED；始终包含 -1（不驱动）；当前配置值不在可用表里时补进去。 */
+static cJSON *pin_choices_json(int role, int current) {
+    cJSON *arr = cJSON_CreateArray();
+    if (arr == NULL) return NULL;
+    bool has_current = (current < 0);
+    for (int g = -1; g <= crid_alert_max_gpio(); g++) {
+        if (g >= 0 && !crid_alert_pin_usable(g)) continue;
+        char vbuf[12], lbuf[64];
+        if (g < 0) {
+            snprintf(lbuf, sizeof(lbuf), "不驱动（-1）");
+        } else {
+            const char *note = crid_alert_pin_note(role, g);
+            if (note != NULL && note[0] != '\0')
+                snprintf(lbuf, sizeof(lbuf), "GPIO%d（%s）", g, note);
+            else
+                snprintf(lbuf, sizeof(lbuf), "GPIO%d", g);
+        }
+        snprintf(vbuf, sizeof(vbuf), "%d", g);
+        cJSON *it = cJSON_CreateArray();
+        if (it == NULL) continue;
+        cJSON_AddItemToArray(it, cJSON_CreateString(vbuf));
+        cJSON_AddItemToArray(it, cJSON_CreateString(lbuf));
+        cJSON_AddItemToArray(arr, it);
+        if (g == current) has_current = true;
+    }
+    if (!has_current && current >= 0) {
+        char vbuf[12], lbuf[40];
+        snprintf(vbuf, sizeof(vbuf), "%d", current);
+        snprintf(lbuf, sizeof(lbuf), "GPIO%d（当前值）", current);
+        cJSON *it = cJSON_CreateArray();
+        if (it != NULL) {
+            cJSON_AddItemToArray(it, cJSON_CreateString(vbuf));
+            cJSON_AddItemToArray(it, cJSON_CreateString(lbuf));
+            cJSON_AddItemToArray(arr, it);
+        }
+    }
+    return arr;
+}
+
 static esp_err_t handler_get_config(httpd_req_t *req) {
     cn_crid_config_t *cfg = s_config;
     cJSON *j = cJSON_CreateObject();
@@ -2169,6 +2266,12 @@ static esp_err_t handler_get_config(httpd_req_t *req) {
     cJSON_AddNumberToObject(j, "tx_5g", cfg->tx_5g);
     cJSON_AddNumberToObject(j, "rx_5g", cfg->rx_5g);
     cJSON_AddNumberToObject(j, "channel_5g", cfg->channel_5g);
+    cJSON_AddNumberToObject(j, "buzzer_en", cfg->buzzer_en ? 1 : 0);
+    cJSON_AddNumberToObject(j, "buzzer_pin", cfg->buzzer_pin);
+    cJSON_AddNumberToObject(j, "led_en", cfg->led_en ? 1 : 0);
+    cJSON_AddNumberToObject(j, "led_pin", cfg->led_pin);
+    cJSON_AddItemToObject(j, "buzzer_pin_choices", pin_choices_json(0, cfg->buzzer_pin));
+    cJSON_AddItemToObject(j, "led_pin_choices", pin_choices_json(1, cfg->led_pin));
     cJSON_AddBoolToObject(j, "has5g", CRID_HAS_5G_BAND ? true : false);
 
     const char *s = cJSON_PrintUnformatted(j);
@@ -2424,6 +2527,33 @@ static esp_err_t handler_post_config(httpd_req_t *req) {
             }
         }
     }
+    // 接收模式声光提示：蜂鸣器 / LED 的开关与针脚
+    if (err[0] == '\0' && jget_num(j, "buzzer_en", &v)) {
+        if (v != 0 && v != 1) snprintf(err, sizeof(err), "蜂鸣器开关取值 0-1");
+        else next.buzzer_en = v ? 1 : 0;
+    }
+    if (err[0] == '\0' && jget_num(j, "led_en", &v)) {
+        if (v != 0 && v != 1) snprintf(err, sizeof(err), "LED 开关取值 0-1");
+        else next.led_en = v ? 1 : 0;
+    }
+    if (err[0] == '\0' && jget_num(j, "buzzer_pin", &v)) {
+        if (v < -1 || v > crid_alert_max_gpio() || v != (double)(int)v)
+            snprintf(err, sizeof(err), "蜂鸣器针脚须为 -1 或 0-%d", crid_alert_max_gpio());
+        else if (v >= 0 && !crid_alert_pin_usable((int)v))
+            snprintf(err, sizeof(err), "蜂鸣器针脚 GPIO%d 不可用（保留脚）", (int)v);
+        else next.buzzer_pin = (int8_t)(int)v;
+    }
+    if (err[0] == '\0' && jget_num(j, "led_pin", &v)) {
+        if (v < -1 || v > crid_alert_max_gpio() || v != (double)(int)v)
+            snprintf(err, sizeof(err), "LED 针脚须为 -1 或 0-%d", crid_alert_max_gpio());
+        else if (v >= 0 && !crid_alert_pin_usable((int)v))
+            snprintf(err, sizeof(err), "LED 针脚 GPIO%d 不可用（保留脚）", (int)v);
+        else next.led_pin = (int8_t)(int)v;
+    }
+    if (err[0] == '\0' && next.buzzer_en && next.led_en &&
+        next.buzzer_pin >= 0 && next.buzzer_pin == next.led_pin) {
+        snprintf(err, sizeof(err), "蜂鸣器与 LED 不能共用同一针脚");
+    }
     cJSON_Delete(j);
 
     if (err[0] != '\0') {
@@ -2459,6 +2589,7 @@ static esp_err_t handler_post_config(httpd_req_t *req) {
     restarted = ap_changed;
 
     crid_config_save_nvs(cfg);
+    crid_alert_apply(cfg);   // 声光提示开关 / 针脚热生效
     ESP_LOGI(TAG, "Config updated via web: id=%s pos=(%.6f,%.6f) mode=%u std=%u restarted=%d",
              cfg->uas_id, cfg->base_latitude, cfg->base_longitude,
              cfg->device_mode, cfg->rid_standard, restarted);
@@ -3066,6 +3197,7 @@ static esp_err_t handler_reset(httpd_req_t *req) {
 
     bool restarted = ap_changed;
     crid_config_save_nvs(cfg);
+    crid_alert_apply(cfg);   // 声光提示恢复为板级默认开关 / 针脚
     ESP_LOGW(TAG, "Config reset to factory defaults via web (restarted=%d)", restarted);
 
     // 同 POST /api/config：先回包再改热点，否则客户端在拿到响应前就被踢下线
